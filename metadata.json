@@ -1,0 +1,6 @@
+{
+  "name": "NOPE Slides",
+  "description": "Trình tạo slide thuyết trình kết hợp chỉnh sửa tự do kiểu PowerPoint và trợ lý NOPE AI tạo bố cục thông minh kiểu Gamma.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

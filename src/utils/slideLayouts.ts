@@ -1,0 +1,988 @@
+import {
+  Slide,
+  SlideElement,
+  SlideElementType,
+  SlideLayoutType,
+  SlideTheme,
+} from '../types/presentation';
+
+export const CANVAS_WIDTH = 960;
+export const CANVAS_HEIGHT = 540;
+
+export function createId(prefix = 'el'): string {
+  return `${prefix}_${Math.random().toString(36).slice(2, 9)}`;
+}
+
+export const LAYOUT_OPTIONS: {
+  id: SlideLayoutType;
+  label: string;
+  description: string;
+}[] = [
+  { id: 'cover', label: 'Trang bìa', description: 'Tiêu đề lớn & mô tả trung tâm' },
+  { id: 'split', label: 'Chia đôi 2 cột', description: 'Nội dung trái & hình ảnh phải' },
+  { id: 'cards', label: 'Lưới 3 thẻ', description: 'Trình bày 3 ý chính song song' },
+  { id: 'metrics', label: 'Chỉ số KPI', description: 'Nổi bật số liệu định lượng' },
+  { id: 'chart', label: 'Biểu đồ dữ liệu', description: 'Phân tích số liệu bằng biểu đồ' },
+  { id: 'timeline', label: 'Lộ trình 4 bước', description: 'Tiến độ giai đoạn theo trục ngang' },
+  { id: 'comparison', label: 'So sánh 2 phương án', description: 'Đối chiếu 2 cột rõ ràng' },
+  { id: 'bullets', label: 'Danh sách ý', description: 'Tiêu đề & gạch đầu dòng rõ ràng' },
+  { id: 'quote', label: 'Trích dẫn', description: 'Câu nhấn mạnh ấn tượng' },
+  { id: 'blank', label: 'Slide trống', description: 'Tự do sắp xếp từ đầu' },
+];
+
+export function createSlideFromLayout(
+  layout: SlideLayoutType,
+  theme: SlideTheme,
+  seedTitle?: string
+): Slide {
+  const slideId = createId('slide');
+
+  switch (layout) {
+    case 'cover':
+      return {
+        id: slideId,
+        title: seedTitle || 'Tiêu đề bài thuyết trình',
+        layout: 'cover',
+        speakerNotes: 'Giới thiệu tổng quan chủ đề và mục tiêu buổi thuyết trình.',
+        elements: [
+          {
+            id: createId(),
+            type: 'shape',
+            x: 64,
+            y: 124,
+            w: 56,
+            h: 4,
+            zIndex: 1,
+            content: '',
+            bgColor: theme.accent,
+            borderRadius: 2,
+          },
+          {
+            id: createId(),
+            type: 'text',
+            x: 64,
+            y: 142,
+            w: 520,
+            h: 32,
+            zIndex: 2,
+            content: 'BÁO CÁO CHIẾN LƯỢC · 2026',
+            fontSize: 13,
+            fontWeight: 'semibold',
+            textAlign: 'left',
+            color: theme.accent,
+          },
+          {
+            id: createId(),
+            type: 'heading',
+            x: 64,
+            y: 186,
+            w: 760,
+            h: 130,
+            zIndex: 3,
+            content: seedTitle || 'Định hình tương lai sản phẩm với trải nghiệm thông minh',
+            fontSize: 42,
+            fontWeight: 'bold',
+            textAlign: 'left',
+            color: theme.textPrimary,
+          },
+          {
+            id: createId(),
+            type: 'text',
+            x: 64,
+            y: 330,
+            w: 640,
+            h: 72,
+            zIndex: 4,
+            content:
+              'Tóm tắt tầm nhìn cốt lõi, cơ hội thị trường và lộ trình thực thi trong 12 tháng tới.',
+            fontSize: 18,
+            fontWeight: 'normal',
+            textAlign: 'left',
+            color: theme.textSecondary,
+          },
+          {
+            id: createId(),
+            type: 'text',
+            x: 64,
+            y: 458,
+            w: 420,
+            h: 30,
+            zIndex: 5,
+            content: 'Trình bày bởi Đội ngũ Sáng tạo · NOPE Slides',
+            fontSize: 13,
+            fontWeight: 'medium',
+            textAlign: 'left',
+            color: theme.textSecondary,
+          },
+        ],
+      };
+
+    case 'split':
+      return {
+        id: slideId,
+        title: seedTitle || 'Bối cảnh & Giải pháp',
+        layout: 'split',
+        speakerNotes: 'Phân tích vấn đề thực tế bên trái và minh họa trực quan bên phải.',
+        elements: [
+          {
+            id: createId(),
+            type: 'text',
+            x: 56,
+            y: 48,
+            w: 400,
+            h: 26,
+            zIndex: 1,
+            content: 'PHÂN TÍCH CHUYÊN SÂU',
+            fontSize: 12,
+            fontWeight: 'semibold',
+            textAlign: 'left',
+            color: theme.accent,
+          },
+          {
+            id: createId(),
+            type: 'heading',
+            x: 56,
+            y: 80,
+            w: 420,
+            h: 88,
+            zIndex: 2,
+            content: seedTitle || 'Từ dữ liệu thô đến quyết định tức thì',
+            fontSize: 32,
+            fontWeight: 'bold',
+            textAlign: 'left',
+            color: theme.textPrimary,
+          },
+          {
+            id: createId(),
+            type: 'bullets',
+            x: 56,
+            y: 192,
+            w: 420,
+            h: 280,
+            zIndex: 3,
+            content: 'Điểm nhấn cốt lõi',
+            items: [
+              'Tự động chuẩn hóa cấu trúc thông tin chỉ trong vài giây.',
+              'Giữ toàn quyền tinh chỉnh bố cục từng thành phần như PowerPoint.',
+              'Đồng bộ màu sắc và phông chữ nhất quán trên toàn bộ bài.',
+            ],
+            fontSize: 16,
+            fontWeight: 'normal',
+            textAlign: 'left',
+            color: theme.textSecondary,
+          },
+          {
+            id: createId(),
+            type: 'image',
+            x: 512,
+            y: 56,
+            w: 392,
+            h: 428,
+            zIndex: 4,
+            content: 'Hình ảnh minh họa không gian làm việc hiện đại',
+            imageUrl: '/src/assets/images/slide_team_workspace_1796041560318.jpg',
+            borderRadius: 12,
+          },
+        ],
+      };
+
+    case 'cards':
+      return {
+        id: slideId,
+        title: seedTitle || 'Ba trụ cột triển khai',
+        layout: 'cards',
+        speakerNotes: 'Đi qua lần lượt từng trụ cột từ trái sang phải.',
+        elements: [
+          {
+            id: createId(),
+            type: 'text',
+            x: 56,
+            y: 46,
+            w: 320,
+            h: 26,
+            zIndex: 1,
+            content: 'CẤU TRÚC CHIẾN LƯỢC',
+            fontSize: 12,
+            fontWeight: 'semibold',
+            textAlign: 'left',
+            color: theme.accent,
+          },
+          {
+            id: createId(),
+            type: 'heading',
+            x: 56,
+            y: 78,
+            w: 848,
+            h: 64,
+            zIndex: 2,
+            content: seedTitle || 'Ba trụ cột giúp tăng tốc hiệu suất đội ngũ',
+            fontSize: 32,
+            fontWeight: 'bold',
+            textAlign: 'left',
+            color: theme.textPrimary,
+          },
+          {
+            id: createId(),
+            type: 'card',
+            x: 56,
+            y: 174,
+            w: 266,
+            h: 300,
+            zIndex: 3,
+            badge: '01',
+            content: 'Khởi tạo nhanh với NOPE AI',
+            subcontent:
+              'Biến ý tưởng thô thành dàn ý mạch lạc và bộ slide hoàn chỉnh chỉ từ một đoạn mô tả ngắn.',
+            fontSize: 18,
+            color: theme.textPrimary,
+            bgColor: theme.surface,
+            borderColor: theme.border,
+            borderRadius: 12,
+          },
+          {
+            id: createId(),
+            type: 'card',
+            x: 347,
+            y: 174,
+            w: 266,
+            h: 300,
+            zIndex: 4,
+            badge: '02',
+            content: 'Chỉnh sửa tự do từng lớp',
+            subcontent:
+              'Kéo thả, thay đổi kích thước, căn chỉnh lưới và sửa chữ trực tiếp ngay trên khung canvas 16:9.',
+            fontSize: 18,
+            color: theme.textPrimary,
+            bgColor: theme.surface,
+            borderColor: theme.border,
+            borderRadius: 12,
+          },
+          {
+            id: createId(),
+            type: 'card',
+            x: 638,
+            y: 174,
+            w: 266,
+            h: 300,
+            zIndex: 5,
+            badge: '03',
+            content: 'Xuất PowerPoint chuẩn',
+            subcontent:
+              'Tải xuống tệp .pptx tương thích hoàn toàn để trình chiếu hoặc chia sẻ ngay với đối tác.',
+            fontSize: 18,
+            color: theme.textPrimary,
+            bgColor: theme.surface,
+            borderColor: theme.border,
+            borderRadius: 12,
+          },
+        ],
+      };
+
+    case 'metrics':
+      return {
+        id: slideId,
+        title: seedTitle || 'Kết quả đo lường nổi bật',
+        layout: 'metrics',
+        speakerNotes: 'Nhấn mạnh các con số tác động thực tế để tăng độ tin cậy.',
+        elements: [
+          {
+            id: createId(),
+            type: 'text',
+            x: 56,
+            y: 46,
+            w: 360,
+            h: 26,
+            zIndex: 1,
+            content: 'CHỈ SỐ HIỆU QUẢ',
+            fontSize: 12,
+            fontWeight: 'semibold',
+            textAlign: 'left',
+            color: theme.accent,
+          },
+          {
+            id: createId(),
+            type: 'heading',
+            x: 56,
+            y: 78,
+            w: 848,
+            h: 64,
+            zIndex: 2,
+            content: seedTitle || 'Tác động đo lường được sau 90 ngày áp dụng',
+            fontSize: 32,
+            fontWeight: 'bold',
+            textAlign: 'left',
+            color: theme.textPrimary,
+          },
+          {
+            id: createId(),
+            type: 'metric',
+            x: 56,
+            y: 184,
+            w: 266,
+            h: 230,
+            zIndex: 3,
+            badge: 'TỐC ĐỘ THIẾT KẾ',
+            content: '4.5x',
+            subcontent: 'Nhanh hơn khi lên dàn ý và trình bày slide hoàn chỉnh',
+            fontSize: 48,
+            color: theme.accent,
+            bgColor: theme.surface,
+            borderColor: theme.border,
+            borderRadius: 12,
+          },
+          {
+            id: createId(),
+            type: 'metric',
+            x: 347,
+            y: 184,
+            w: 266,
+            h: 230,
+            zIndex: 4,
+            badge: 'TIẾT KIỆM THỜI GIAN',
+            content: '68%',
+            subcontent: 'Giảm thời gian căn chỉnh thủ công mỗi tuần cho nhóm dự án',
+            fontSize: 48,
+            color: theme.accent,
+            bgColor: theme.surface,
+            borderColor: theme.border,
+            borderRadius: 12,
+          },
+          {
+            id: createId(),
+            type: 'metric',
+            x: 638,
+            y: 184,
+            w: 266,
+            h: 230,
+            zIndex: 5,
+            badge: 'MỨC ĐỘ HÀI LÒNG',
+            content: '94%',
+            subcontent: 'Người thuyết trình đánh giá bố cục rõ ràng và dễ theo dõi',
+            fontSize: 48,
+            color: theme.accent,
+            bgColor: theme.surface,
+            borderColor: theme.border,
+            borderRadius: 12,
+          },
+        ],
+      };
+
+    case 'chart':
+      return {
+        id: slideId,
+        title: seedTitle || 'Biểu đồ tăng trưởng theo quý',
+        layout: 'chart',
+        speakerNotes: 'Giải thích xu hướng tăng trưởng rõ rệt qua từng quý trên biểu đồ.',
+        elements: [
+          {
+            id: createId(),
+            type: 'text',
+            x: 56,
+            y: 44,
+            w: 320,
+            h: 26,
+            zIndex: 1,
+            content: 'DỮ LIỆU TĂNG TRƯỞNG',
+            fontSize: 12,
+            fontWeight: 'semibold',
+            textAlign: 'left',
+            color: theme.accent,
+          },
+          {
+            id: createId(),
+            type: 'heading',
+            x: 56,
+            y: 74,
+            w: 848,
+            h: 58,
+            zIndex: 2,
+            content: seedTitle || 'Tăng trưởng doanh thu & quy mô người dùng qua 4 quý',
+            fontSize: 30,
+            fontWeight: 'bold',
+            textAlign: 'left',
+            color: theme.textPrimary,
+          },
+          {
+            id: createId(),
+            type: 'chart',
+            x: 56,
+            y: 152,
+            w: 540,
+            h: 324,
+            zIndex: 3,
+            content: 'Doanh thu định kỳ hàng quý (Tỷ VNĐ)',
+            chartType: 'bar',
+            chartUnit: 'Tỷ',
+            chartData: [
+              { label: 'Q1', value: 18 },
+              { label: 'Q2', value: 29 },
+              { label: 'Q3', value: 44 },
+              { label: 'Q4', value: 68 },
+            ],
+            bgColor: theme.surface,
+            borderColor: theme.border,
+            color: theme.accent,
+            borderRadius: 12,
+          },
+          {
+            id: createId(),
+            type: 'card',
+            x: 620,
+            y: 152,
+            w: 284,
+            h: 324,
+            zIndex: 4,
+            badge: 'ĐIỂM NHẤN CHÍNH',
+            content: '+277% so với đầu năm',
+            subcontent:
+              'Tốc độ mở rộng tập khách hàng doanh nghiệp tăng mạnh từ Quý 3 nhờ tối ưu quy trình triển khai.',
+            fontSize: 22,
+            color: theme.textPrimary,
+            bgColor: theme.surface,
+            borderColor: theme.border,
+            borderRadius: 12,
+          },
+        ],
+      };
+
+    case 'timeline':
+      return {
+        id: slideId,
+        title: seedTitle || 'Lộ trình triển khai 4 giai đoạn',
+        layout: 'timeline',
+        speakerNotes: 'Trình bày tiến độ từ bước thử nghiệm đến mở rộng toàn diện.',
+        elements: [
+          {
+            id: createId(),
+            type: 'text',
+            x: 56,
+            y: 44,
+            w: 360,
+            h: 26,
+            zIndex: 1,
+            content: 'KẾ HOẠCH THỰC THI',
+            fontSize: 12,
+            fontWeight: 'semibold',
+            textAlign: 'left',
+            color: theme.accent,
+          },
+          {
+            id: createId(),
+            type: 'heading',
+            x: 56,
+            y: 74,
+            w: 848,
+            h: 60,
+            zIndex: 2,
+            content: seedTitle || 'Lộ trình triển khai theo 4 cột mốc trọng tâm',
+            fontSize: 30,
+            fontWeight: 'bold',
+            textAlign: 'left',
+            color: theme.textPrimary,
+          },
+          {
+            id: createId(),
+            type: 'shape',
+            x: 80,
+            y: 176,
+            w: 800,
+            h: 3,
+            zIndex: 2,
+            content: '',
+            bgColor: theme.border,
+            borderRadius: 2,
+          },
+          {
+            id: createId(),
+            type: 'card',
+            x: 56,
+            y: 196,
+            w: 198,
+            h: 264,
+            zIndex: 3,
+            badge: 'GIAI ĐOẠN 01',
+            content: 'Khảo sát & Chuẩn hóa',
+            subcontent: 'Xác định mục tiêu cốt lõi và cấu trúc dữ liệu ban đầu.',
+            fontSize: 16,
+            color: theme.textPrimary,
+            bgColor: theme.surface,
+            borderColor: theme.border,
+            borderRadius: 12,
+          },
+          {
+            id: createId(),
+            type: 'card',
+            x: 273,
+            y: 196,
+            w: 198,
+            h: 264,
+            zIndex: 4,
+            badge: 'GIAI ĐOẠN 02',
+            content: 'Thử nghiệm nội bộ',
+            subcontent: 'Chạy thử với nhóm tiên phong và thu thập phản hồi thực tế.',
+            fontSize: 16,
+            color: theme.textPrimary,
+            bgColor: theme.surface,
+            borderColor: theme.border,
+            borderRadius: 12,
+          },
+          {
+            id: createId(),
+            type: 'card',
+            x: 490,
+            y: 196,
+            w: 198,
+            h: 264,
+            zIndex: 5,
+            badge: 'GIAI ĐOẠN 03',
+            content: 'Ra mắt chính thức',
+            subcontent: 'Triển khai diện rộng kèm tài liệu hướng dẫn đồng bộ.',
+            fontSize: 16,
+            color: theme.textPrimary,
+            bgColor: theme.surface,
+            borderColor: theme.border,
+            borderRadius: 12,
+          },
+          {
+            id: createId(),
+            type: 'card',
+            x: 707,
+            y: 196,
+            w: 198,
+            h: 264,
+            zIndex: 6,
+            badge: 'GIAI ĐOẠN 04',
+            content: 'Đo lường & Tối ưu',
+            subcontent: 'Theo dõi chỉ số KPI hàng tuần và mở rộng quy mô.',
+            fontSize: 16,
+            color: theme.textPrimary,
+            bgColor: theme.surface,
+            borderColor: theme.border,
+            borderRadius: 12,
+          },
+        ],
+      };
+
+    case 'comparison':
+      return {
+        id: slideId,
+        title: seedTitle || 'So sánh trước và sau tối ưu',
+        layout: 'comparison',
+        speakerNotes: 'Làm rõ sự khác biệt giữa cách làm cũ và giải pháp mới.',
+        elements: [
+          {
+            id: createId(),
+            type: 'text',
+            x: 56,
+            y: 44,
+            w: 360,
+            h: 26,
+            zIndex: 1,
+            content: 'ĐỐI CHIẾU PHƯƠNG ÁN',
+            fontSize: 12,
+            fontWeight: 'semibold',
+            textAlign: 'left',
+            color: theme.accent,
+          },
+          {
+            id: createId(),
+            type: 'heading',
+            x: 56,
+            y: 74,
+            w: 848,
+            h: 60,
+            zIndex: 2,
+            content: seedTitle || 'So sánh hiệu quả giữa hai mô hình vận hành',
+            fontSize: 30,
+            fontWeight: 'bold',
+            textAlign: 'left',
+            color: theme.textPrimary,
+          },
+          {
+            id: createId(),
+            type: 'card',
+            x: 56,
+            y: 164,
+            w: 410,
+            h: 312,
+            zIndex: 3,
+            badge: 'PHƯƠNG ÁN TRUYỀN THỐNG',
+            content: 'Quy trình thủ công rời rạc',
+            subcontent:
+              '• Mất 3–5 giờ căn chỉnh bố cục từng slide\n• Khó đồng bộ màu sắc giữa nhiều người sửa\n• Thiếu gợi ý cấu trúc nội dung mạch lạc',
+            fontSize: 19,
+            color: theme.textPrimary,
+            bgColor: theme.surface,
+            borderColor: theme.border,
+            borderRadius: 12,
+          },
+          {
+            id: createId(),
+            type: 'card',
+            x: 494,
+            y: 164,
+            w: 410,
+            h: 312,
+            zIndex: 4,
+            badge: 'VỚI NOPE SLIDES & NOPE AI',
+            content: 'Quy trình thông minh hợp nhất',
+            subcontent:
+              '• Dựng dàn ý & bộ slide hoàn chỉnh trong vài giây\n• Tự động cân đối lưới thẻ, biểu đồ và chỉ số KPI\n• Tinh chỉnh từng pixel và xuất .pptx tức thì',
+            fontSize: 19,
+            color: theme.accent,
+            bgColor: theme.surface,
+            borderColor: theme.accent,
+            borderRadius: 12,
+          },
+        ],
+      };
+
+    case 'bullets':
+      return {
+        id: slideId,
+        title: seedTitle || 'Nội dung chi tiết',
+        layout: 'bullets',
+        speakerNotes: 'Trình bày các luận điểm chính ngắn gọn, dễ nhớ.',
+        elements: [
+          {
+            id: createId(),
+            type: 'text',
+            x: 64,
+            y: 52,
+            w: 360,
+            h: 26,
+            zIndex: 1,
+            content: 'TỔNG HỢP LUẬN ĐIỂM',
+            fontSize: 12,
+            fontWeight: 'semibold',
+            textAlign: 'left',
+            color: theme.accent,
+          },
+          {
+            id: createId(),
+            type: 'heading',
+            x: 64,
+            y: 86,
+            w: 832,
+            h: 64,
+            zIndex: 2,
+            content: seedTitle || 'Những nguyên tắc cốt lõi để bài thuyết trình thuyết phục',
+            fontSize: 32,
+            fontWeight: 'bold',
+            textAlign: 'left',
+            color: theme.textPrimary,
+          },
+          {
+            id: createId(),
+            type: 'bullets',
+            x: 64,
+            y: 180,
+            w: 832,
+            h: 290,
+            zIndex: 3,
+            content: 'Luận điểm chính',
+            items: [
+              'Mỗi slide chỉ truyền tải một thông điệp trọng tâm rõ ràng.',
+              'Ưu tiên số liệu cụ thể và biểu đồ trực quan thay cho đoạn văn dài.',
+              'Sử dụng khoảng trắng hợp lý để người nghe tập trung vào ý chính.',
+              'Kết thúc bằng hành động tiếp theo (Next Steps) cụ thể cho từng bên.',
+            ],
+            fontSize: 18,
+            fontWeight: 'normal',
+            textAlign: 'left',
+            color: theme.textPrimary,
+          },
+        ],
+      };
+
+    case 'quote':
+      return {
+        id: slideId,
+        title: seedTitle || 'Thông điệp trọng tâm',
+        layout: 'quote',
+        speakerNotes: 'Dừng lại 2-3 giây để người nghe ngẫm thông điệp chính.',
+        elements: [
+          {
+            id: createId(),
+            type: 'shape',
+            x: 448,
+            y: 112,
+            w: 64,
+            h: 4,
+            zIndex: 1,
+            content: '',
+            bgColor: theme.accent,
+            borderRadius: 2,
+          },
+          {
+            id: createId(),
+            type: 'heading',
+            x: 110,
+            y: 150,
+            w: 740,
+            h: 200,
+            zIndex: 2,
+            content:
+              seedTitle ||
+              '“Thiết kế tốt không phải là thêm nhiều chi tiết, mà là giữ lại đúng điều khiến khán giả nhớ mãi.”',
+            fontSize: 34,
+            fontWeight: 'semibold',
+            textAlign: 'center',
+            color: theme.textPrimary,
+          },
+          {
+            id: createId(),
+            type: 'text',
+            x: 240,
+            y: 380,
+            w: 480,
+            h: 40,
+            zIndex: 3,
+            content: 'NGUYÊN TẮC THIẾT KẾ SLIDE HIỆN ĐẠI',
+            fontSize: 13,
+            fontWeight: 'semibold',
+            textAlign: 'center',
+            color: theme.accent,
+          },
+        ],
+      };
+
+    case 'blank':
+    default:
+      return {
+        id: slideId,
+        title: seedTitle || 'Slide trống',
+        layout: 'blank',
+        speakerNotes: '',
+        elements: [
+          {
+            id: createId(),
+            type: 'heading',
+            x: 64,
+            y: 56,
+            w: 832,
+            h: 64,
+            zIndex: 1,
+            content: seedTitle || 'Tiêu đề slide mới',
+            fontSize: 32,
+            fontWeight: 'bold',
+            textAlign: 'left',
+            color: theme.textPrimary,
+          },
+          {
+            id: createId(),
+            type: 'text',
+            x: 64,
+            y: 140,
+            w: 832,
+            h: 100,
+            zIndex: 2,
+            content: 'Nhấp đúp để nhập nội dung hoặc dùng công cụ phía trên để thêm thẻ, biểu đồ, hình ảnh.',
+            fontSize: 17,
+            fontWeight: 'normal',
+            textAlign: 'left',
+            color: theme.textSecondary,
+          },
+        ],
+      };
+  }
+}
+
+export function createElement(
+  type: SlideElementType,
+  theme: SlideTheme,
+  zIndex: number
+): SlideElement {
+  const id = createId();
+  switch (type) {
+    case 'heading':
+      return {
+        id,
+        type: 'heading',
+        x: 80,
+        y: 80,
+        w: 560,
+        h: 72,
+        zIndex,
+        content: 'Tiêu đề mới',
+        fontSize: 32,
+        fontWeight: 'bold',
+        textAlign: 'left',
+        color: theme.textPrimary,
+      };
+    case 'text':
+      return {
+        id,
+        type: 'text',
+        x: 80,
+        y: 180,
+        w: 480,
+        h: 88,
+        zIndex,
+        content: 'Nhấp đúp vào khung này để chỉnh sửa nội dung văn bản của bạn.',
+        fontSize: 17,
+        fontWeight: 'normal',
+        textAlign: 'left',
+        color: theme.textSecondary,
+      };
+    case 'bullets':
+      return {
+        id,
+        type: 'bullets',
+        x: 80,
+        y: 170,
+        w: 500,
+        h: 220,
+        zIndex,
+        content: 'Danh sách ý chính',
+        items: [
+          'Ý chính thứ nhất ngắn gọn và súc tích',
+          'Ý chính thứ hai kèm số liệu cụ thể',
+          'Ý chính thứ ba định hướng hành động',
+        ],
+        fontSize: 17,
+        fontWeight: 'normal',
+        textAlign: 'left',
+        color: theme.textPrimary,
+      };
+    case 'card':
+      return {
+        id,
+        type: 'card',
+        x: 120,
+        y: 150,
+        w: 280,
+        h: 250,
+        zIndex,
+        badge: '01',
+        content: 'Tiêu đề thẻ nội dung',
+        subcontent: 'Mô tả ngắn gọn giải thích giá trị cốt lõi hoặc bước thực hiện.',
+        fontSize: 18,
+        color: theme.textPrimary,
+        bgColor: theme.surface,
+        borderColor: theme.border,
+        borderRadius: 12,
+      };
+    case 'metric':
+      return {
+        id,
+        type: 'metric',
+        x: 140,
+        y: 150,
+        w: 260,
+        h: 210,
+        zIndex,
+        badge: 'CHỈ SỐ MỤC TIÊU',
+        content: '+128%',
+        subcontent: 'Tăng trưởng người dùng hoạt động hàng tháng',
+        fontSize: 44,
+        color: theme.accent,
+        bgColor: theme.surface,
+        borderColor: theme.border,
+        borderRadius: 12,
+      };
+    case 'chart':
+      return {
+        id,
+        type: 'chart',
+        x: 100,
+        y: 140,
+        w: 500,
+        h: 300,
+        zIndex,
+        content: 'Biểu đồ tăng trưởng theo quý',
+        chartType: 'bar',
+        chartUnit: '%',
+        chartData: [
+          { label: 'Q1', value: 24 },
+          { label: 'Q2', value: 42 },
+          { label: 'Q3', value: 65 },
+          { label: 'Q4', value: 88 },
+        ],
+        color: theme.accent,
+        bgColor: theme.surface,
+        borderColor: theme.border,
+        borderRadius: 12,
+      };
+    case 'image':
+      return {
+        id,
+        type: 'image',
+        x: 480,
+        y: 90,
+        w: 400,
+        h: 320,
+        zIndex,
+        content: 'Hình ảnh minh họa',
+        imageUrl: '/src/assets/images/slide_product_hardware_1796041559865.jpg',
+        borderRadius: 12,
+      };
+    case 'shape':
+    default:
+      return {
+        id,
+        type: 'shape',
+        x: 160,
+        y: 160,
+        w: 240,
+        h: 140,
+        zIndex,
+        content: '',
+        bgColor: theme.surface,
+        borderColor: theme.border,
+        borderRadius: 12,
+        opacity: 1,
+      };
+  }
+}
+
+/**
+ * Intelligently reflows existing slide text content into a new layout preset
+ */
+export function reflowSlideToLayout(
+  slide: Slide,
+  targetLayout: SlideLayoutType,
+  theme: SlideTheme
+): Slide {
+  const headingEl = slide.elements.find((e) => e.type === 'heading');
+  const titleText = headingEl?.content || slide.title;
+  const fresh = createSlideFromLayout(targetLayout, theme, titleText);
+
+  const textChunks: string[] = [];
+  let firstImage: string | undefined;
+
+  for (const el of slide.elements) {
+    if (el.type === 'image' && el.imageUrl && !firstImage) {
+      firstImage = el.imageUrl;
+    }
+    if (el.type === 'text' && el.content && el.fontSize && el.fontSize >= 14) {
+      textChunks.push(el.content);
+    }
+    if (el.type === 'bullets' && el.items?.length) {
+      textChunks.push(...el.items);
+    }
+    if ((el.type === 'card' || el.type === 'metric') && el.content) {
+      textChunks.push(el.subcontent ? `${el.content}: ${el.subcontent}` : el.content);
+    }
+  }
+
+  const updatedElements = fresh.elements.map((el) => {
+    if (el.type === 'image' && firstImage) {
+      return { ...el, imageUrl: firstImage };
+    }
+    if (el.type === 'bullets' && textChunks.length > 0) {
+      return { ...el, items: textChunks.slice(0, 4) };
+    }
+    if (el.type === 'text' && el.fontSize && el.fontSize >= 15 && textChunks[0]) {
+      return { ...el, content: textChunks[0] };
+    }
+    return el;
+  });
+
+  return {
+    ...fresh,
+    id: slide.id,
+    speakerNotes: slide.speakerNotes || fresh.speakerNotes,
+    elements: updatedElements,
+  };
+}

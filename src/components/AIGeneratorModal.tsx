@@ -1,0 +1,454 @@
+import React, { useState } from 'react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  ListOrdered,
+  Loader2,
+  Plus,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { SLIDE_THEMES } from '../data/themes';
+import { AIOutlineItem, SlideLayoutType } from '../types/presentation';
+import { createId, LAYOUT_OPTIONS } from '../utils/slideLayouts';
+
+export interface StreamGenerateRequest {
+  prompt: string;
+  slideCount: number;
+  tone: string;
+  audience: string;
+  themeId: string;
+  outline?: AIOutlineItem[];
+  suggestedTitle?: string;
+}
+
+interface AIGeneratorModalProps {
+  open: boolean;
+  currentThemeId: string;
+  onClose: () => void;
+  onStartStreamGenerate: (req: StreamGenerateRequest) => void;
+}
+
+const EXAMPLE_PROMPTS = [
+  'Thuyết trình về biến đổi khí hậu và hành động của học sinh trong trường học',
+  'Phân tích tác phẩm Văn học hoặc một cột mốc lịch sử quan trọng theo góc nhìn mới',
+  'Pitch Deck gọi vốn vòng Seed cho nền tảng logistics xanh tại Việt Nam',
+];
+
+const AUDIENCE_PRESETS = [
+  'Học sinh Tiểu học / THCS',
+  'Học sinh THPT',
+  'Sinh viên Đại học & Giảng viên',
+  'Hội đồng chấm đề tài nghiên cứu',
+  'Ban lãnh đạo & Đối tác',
+  'Khách hàng & Cộng đồng',
+];
+
+export const AIGeneratorModal: React.FC<AIGeneratorModalProps> = ({
+  open,
+  currentThemeId,
+  onClose,
+  onStartStreamGenerate,
+}) => {
+  const [step, setStep] = useState<'prompt' | 'outline'>('prompt');
+  const [prompt, setPrompt] = useState('');
+  const [slideCount, setSlideCount] = useState(6);
+  const [tone, setTone] = useState('Chuyên nghiệp & Thuyết phục');
+  const [audience, setAudience] = useState('Ban lãnh đạo & Đối tác');
+  const [themeId, setThemeId] = useState(currentThemeId);
+  const [deckTitle, setDeckTitle] = useState('');
+  const [outline, setOutline] = useState<AIOutlineItem[]>([]);
+  const [loadingOutline, setLoadingOutline] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  if (!open) return null;
+
+  const handleFetchOutline = async () => {
+    if (!prompt.trim() || loadingOutline) return;
+    setLoadingOutline(true);
+    setError(null);
+    try {
+      const res = await fetch('/api/ai/generate-outline', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prompt: prompt.trim(),
+          slideCount,
+          tone,
+          audience,
+        }),
+      });
+      const data = (await res.json()) as {
+        deckTitle?: string;
+        outline?: AIOutlineItem[];
+        error?: string;
+      };
+      if (!res.ok || !data.outline?.length) {
+        throw new Error(data.error || 'NOPE AI chưa thể lập dàn ý lúc này.');
+      }
+      setDeckTitle(data.deckTitle || prompt.trim().slice(0, 50));
+      setOutline(data.outline);
+      setStep('outline');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Lỗi khi lập dàn ý.');
+    } finally {
+      setLoadingOutline(false);
+    }
+  };
+
+  const handleDirectStream = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!prompt.trim() || loadingOutline) return;
+    onStartStreamGenerate({
+      prompt: prompt.trim(),
+      slideCount,
+      tone,
+      audience,
+      themeId,
+    });
+    setStep('prompt');
+    onClose();
+  };
+
+  const handleGenerateFromOutline = () => {
+    if (outline.length === 0) return;
+    onStartStreamGenerate({
+      prompt: prompt.trim(),
+      slideCount: outline.length,
+      tone,
+      audience,
+      themeId,
+      outline,
+      suggestedTitle: deckTitle,
+    });
+    setStep('prompt');
+    onClose();
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+      <div className="w-full max-w-2xl bg-white rounded-2xl border border-slate-200 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+        <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between shrink-0">
+          <div className="flex items-center gap-2">
+            <Sparkles className="w-4 h-4 text-blue-700" />
+            <h2
+              className="text-base font-bold text-slate-900"
+              style={{ fontFamily: 'var(--font-display)' }}
+            >
+              {step === 'prompt'
+                ? 'Tạo bài thuyết trình với NOPE AI'
+                : 'Xem & tinh chỉnh dàn ý trước khi tạo'}
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={loadingOutline}
+            className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-slate-100"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {step === 'prompt' ? (
+          <form onSubmit={handleDirectStream} className="p-6 space-y-5 overflow-y-auto">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Chủ đề, ý tưởng hoặc ghi chú của bạn
+              </label>
+              <textarea
+                rows={4}
+                value={prompt}
+                onChange={(e) => setPrompt(e.target.value)}
+                placeholder="Ví dụ: Thiết kế bài thuyết trình gọi vốn cho nền tảng nông nghiệp thông minh tại Đồng bằng sông Cửu Long, tập trung vào bài toán chuỗi cung ứng và tăng trưởng doanh thu..."
+                className="w-full px-3.5 py-2.5 text-sm text-slate-900 bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-blue-600 focus:bg-white resize-none"
+              />
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {EXAMPLE_PROMPTS.map((ex) => (
+                  <button
+                    key={ex}
+                    type="button"
+                    onClick={() => setPrompt(ex)}
+                    className="text-[11px] text-slate-600 hover:text-blue-700 bg-slate-100 hover:bg-blue-50 px-2.5 py-1 rounded-md transition-colors text-left"
+                  >
+                    {ex}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Số lượng slide
+                </label>
+                <select
+                  value={slideCount}
+                  onChange={(e) => setSlideCount(Number(e.target.value))}
+                  className="w-full px-3 py-2 text-xs font-medium text-slate-800 bg-white border border-slate-200 rounded-lg outline-none focus:border-blue-600"
+                >
+                  <option value={4}>4 slide (Ngắn gọn)</option>
+                  <option value={6}>6 slide (Tiêu chuẩn)</option>
+                  <option value={8}>8 slide (Chi tiết)</option>
+                  <option value={10}>10 slide (Chuyên sâu)</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Văn phong
+                </label>
+                <select
+                  value={tone}
+                  onChange={(e) => setTone(e.target.value)}
+                  className="w-full px-3 py-2 text-xs font-medium text-slate-800 bg-white border border-slate-200 rounded-lg outline-none focus:border-blue-600"
+                >
+                  <option>Chuyên nghiệp & Thuyết phục</option>
+                  <option>Sáng tạo & Truyền cảm hứng</option>
+                  <option>Súc tích cho Nhà đầu tư</option>
+                  <option>Học thuật & Phân tích</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Đối tượng nghe
+                </label>
+                <input
+                  type="text"
+                  list="nope-audience-presets"
+                  value={audience}
+                  onChange={(e) => setAudience(e.target.value)}
+                  placeholder="Chọn hoặc nhập đối tượng..."
+                  className="w-full px-3 py-2 text-xs font-medium text-slate-800 bg-white border border-slate-200 rounded-lg outline-none focus:border-blue-600"
+                />
+                <datalist id="nope-audience-presets">
+                  {AUDIENCE_PRESETS.map((preset) => (
+                    <option key={preset} value={preset} />
+                  ))}
+                </datalist>
+                <div className="mt-1.5 flex flex-wrap gap-1">
+                  {['Học sinh THCS', 'Học sinh THPT', 'Sinh viên Đại học'].map((tag) => (
+                    <button
+                      key={tag}
+                      type="button"
+                      onClick={() => setAudience(tag)}
+                      className={`text-[10px] px-1.5 py-0.5 rounded transition-colors ${
+                        audience === tag
+                          ? 'bg-blue-700 text-white'
+                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      }`}
+                    >
+                      {tag}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-2">
+                Chọn chủ đề màu sắc
+              </label>
+              <div className="grid grid-cols-3 gap-2">
+                {SLIDE_THEMES.map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setThemeId(t.id)}
+                    className={`px-3 py-2 rounded-lg border text-left flex items-center gap-2 transition-all ${
+                      themeId === t.id
+                        ? 'border-blue-600 ring-2 ring-blue-600/15 bg-blue-50/40'
+                        : 'border-slate-200 hover:border-slate-300'
+                    }`}
+                  >
+                    <span
+                      className="w-4 h-4 rounded-sm border border-black/10 shrink-0"
+                      style={{ backgroundColor: t.bg }}
+                    />
+                    <span
+                      className="w-2.5 h-4 rounded-sm shrink-0"
+                      style={{ backgroundColor: t.accent }}
+                    />
+                    <span className="text-xs font-medium text-slate-800 truncate">{t.name}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {error && (
+              <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">
+                {error}
+              </div>
+            )}
+
+            <div className="flex items-center justify-between gap-2.5 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={handleFetchOutline}
+                disabled={!prompt.trim() || loadingOutline}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors disabled:opacity-50"
+              >
+                {loadingOutline ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Đang lập dàn ý...</span>
+                  </>
+                ) : (
+                  <>
+                    <ListOrdered className="w-3.5 h-3.5" />
+                    <span>Xem & sửa dàn ý trước</span>
+                  </>
+                )}
+              </button>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  disabled={loadingOutline}
+                  className="px-4 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  disabled={!prompt.trim() || loadingOutline}
+                  className="inline-flex items-center gap-2 px-5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors disabled:opacity-50"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Tạo slide trực tiếp</span>
+                </button>
+              </div>
+            </div>
+          </form>
+        ) : (
+          <div className="p-6 space-y-4 overflow-y-auto flex-1">
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                Tên bài thuyết trình
+              </label>
+              <input
+                type="text"
+                value={deckTitle}
+                onChange={(e) => setDeckTitle(e.target.value)}
+                className="w-full px-3 py-2 text-sm font-semibold text-slate-900 bg-slate-50 border border-slate-200 rounded-lg outline-none focus:border-blue-600 focus:bg-white"
+              />
+            </div>
+
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-slate-700 tabular-nums">
+                  Cấu trúc {outline.length} slide
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setOutline((prev) => [
+                      ...prev,
+                      {
+                        id: createId('out'),
+                        title: 'Slide bổ sung mới',
+                        layout: 'cards',
+                        summary: 'Trình bày 3 điểm nhấn quan trọng tiếp theo.',
+                      },
+                    ])
+                  }
+                  className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-md"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Thêm thẻ</span>
+                </button>
+              </div>
+
+              {outline.map((item, idx) => (
+                <div
+                  key={item.id}
+                  className="p-3 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2"
+                >
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-mono font-semibold text-slate-400 tabular-nums w-5">
+                      {String(idx + 1).padStart(2, '0')}
+                    </span>
+                    <input
+                      type="text"
+                      value={item.title}
+                      onChange={(e) =>
+                        setOutline((prev) =>
+                          prev.map((o) => (o.id === item.id ? { ...o, title: e.target.value } : o))
+                        )
+                      }
+                      className="flex-1 text-xs font-semibold text-slate-900 bg-white border border-slate-200 rounded-md px-2.5 py-1.5 outline-none focus:border-blue-600"
+                    />
+                    <select
+                      value={item.layout}
+                      onChange={(e) =>
+                        setOutline((prev) =>
+                          prev.map((o) =>
+                            o.id === item.id
+                              ? { ...o, layout: e.target.value as SlideLayoutType }
+                              : o
+                          )
+                        )
+                      }
+                      className="text-xs text-slate-700 bg-white border border-slate-200 rounded-md px-2 py-1.5 outline-none"
+                    >
+                      {LAYOUT_OPTIONS.filter((l) => l.id !== 'blank').map((opt) => (
+                        <option key={opt.id} value={opt.id}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                    {outline.length > 2 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setOutline((prev) => prev.filter((o) => o.id !== item.id))
+                        }
+                        className="p-1.5 text-slate-400 hover:text-red-600"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    type="text"
+                    value={item.summary}
+                    onChange={(e) =>
+                      setOutline((prev) =>
+                        prev.map((o) => (o.id === item.id ? { ...o, summary: e.target.value } : o))
+                      )
+                    }
+                    className="w-full text-xs text-slate-600 bg-white border border-slate-200/80 rounded-md px-2.5 py-1 outline-none focus:border-blue-600"
+                  />
+                </div>
+              ))}
+            </div>
+
+            <div className="flex items-center justify-between pt-3 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setStep('prompt')}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Quay lại</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleGenerateFromOutline}
+                className="inline-flex items-center gap-2 px-5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Tạo {outline.length} slide ngay</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
