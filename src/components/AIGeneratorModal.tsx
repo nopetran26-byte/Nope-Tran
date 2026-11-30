@@ -12,6 +12,7 @@ import {
 import { SLIDE_THEMES } from '../data/themes';
 import { AIOutlineItem, SlideLayoutType } from '../types/presentation';
 import { createId, LAYOUT_OPTIONS } from '../utils/slideLayouts';
+import { generateOutlineWithAI } from '../services/nopeAi';
 
 export interface StreamGenerateRequest {
   prompt: string;
@@ -69,23 +70,14 @@ export const AIGeneratorModal: React.FC<AIGeneratorModalProps> = ({
     setLoadingOutline(true);
     setError(null);
     try {
-      const res = await fetch('/api/ai/generate-outline', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          prompt: prompt.trim(),
-          slideCount,
-          tone,
-          audience,
-        }),
+      const data = await generateOutlineWithAI({
+        prompt: prompt.trim(),
+        slideCount,
+        tone,
+        audience,
       });
-      const data = (await res.json()) as {
-        deckTitle?: string;
-        outline?: AIOutlineItem[];
-        error?: string;
-      };
-      if (!res.ok || !data.outline?.length) {
-        throw new Error(data.error || 'NOPE AI chưa thể lập dàn ý lúc này.');
+      if (!data.outline?.length) {
+        throw new Error('NOPE AI chưa thể lập dàn ý lúc này.');
       }
       setDeckTitle(data.deckTitle || prompt.trim().slice(0, 50));
       setOutline(data.outline);

@@ -19,6 +19,12 @@ import {
   reflowSlideToLayout,
 } from './utils/slideLayouts';
 import { exportDeckToPptx } from './utils/pptxExport';
+import {
+  applyAnimationPresetToSlide,
+  copilotWithAI,
+  streamDeckWithAI,
+  transformSlideWithAI,
+} from './services/nopeAi';
 import { TopBar } from './components/TopBar';
 import { SlideRail } from './components/SlideRail';
 import { CanvasStage } from './components/CanvasStage';
@@ -400,7 +406,7 @@ export default function App() {
     setSelectedElementId(null);
   };
 
-  // Real-time SSE Streaming Deck Generation
+  // Real-time browser-side Streaming Deck Generation via @google/genai
   const handleStartStreamGenerate = async (req: StreamGenerateRequest) => {
     const chosenTheme = getThemeById(req.themeId);
     const newDeckId = createId('deck');
@@ -428,85 +434,52 @@ export default function App() {
     setStreamStatus({ active: true, generatedCount: 0, totalCount: req.slideCount });
 
     try {
-      const response = await fetch('/api/ai/generate-deck-stream', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          prompt: req.prompt,
-          slideCount: req.slideCount,
-          tone: req.tone,
-          audience: req.audience,
-          outline: req.outline,
-          theme: chosenTheme,
-        }),
-      });
-
-      if (!response.ok || !response.body) {
-        throw new Error('Không thể kết nối luồng tạo slide từ NOPE AI.');
-      }
-
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let sseBuffer = '';
       let firstRealSlideInserted = false;
       let count = 0;
+      let hasAnimatedSlides = false;
 
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        sseBuffer += decoder.decode(value, { stream: true });
-
-        const lines = sseBuffer.split('\n\n');
-        sseBuffer = lines.pop() || '';
-
-        for (const block of lines) {
-          const dataLine = block
-            .split('\n')
-            .find((line) => line.startsWith('data: '));
-          if (!dataLine) continue;
-
-          const payload = JSON.parse(dataLine.slice(6)) as {
-            type: 'title' | 'slide' | 'done' | 'error';
-            deckTitle?: string;
-            slide?: Slide;
-            error?: string;
-          };
-
-          if (payload.type === 'error') {
-            throw new Error(payload.error || 'NOPE AI gặp sự cố khi tạo slide.');
+      await streamDeckWithAI({
+        prompt: req.prompt,
+        slideCount: req.slideCount,
+        tone: req.tone,
+        audience: req.audience,
+        outline: req.outline,
+        theme: chosenTheme,
+        onTitle: (deckTitle) => {
+          setDecks((prev) =>
+            prev.map((d) => (d.id === newDeckId ? { ...d, title: deckTitle } : d))
+          );
+        },
+        onSlide: (incomingSlide) => {
+          count++;
+          if (incomingSlide.elements.some((el) => el.animation && el.animation !== 'none')) {
+            hasAnimatedSlides = true;
           }
+          setStreamStatus({
+            active: true,
+            generatedCount: count,
+            totalCount: req.slideCount,
+          });
 
-          if (payload.type === 'title' && payload.deckTitle) {
-            setDecks((prev) =>
-              prev.map((d) => (d.id === newDeckId ? { ...d, title: payload.deckTitle! } : d))
-            );
+          setDecks((prev) =>
+            prev.map((d) => {
+              if (d.id !== newDeckId) return d;
+              if (!firstRealSlideInserted) {
+                return { ...d, slides: [incomingSlide] };
+              }
+              return { ...d, slides: [...d.slides, incomingSlide] };
+            })
+          );
+
+          if (!firstRealSlideInserted) {
+            firstRealSlideInserted = true;
+            setActiveSlideId(incomingSlide.id);
           }
+        },
+      });
 
-          if (payload.type === 'slide' && payload.slide) {
-            const incomingSlide = payload.slide;
-            count++;
-            setStreamStatus({
-              active: true,
-              generatedCount: count,
-              totalCount: req.slideCount,
-            });
-
-            setDecks((prev) =>
-              prev.map((d) => {
-                if (d.id !== newDeckId) return d;
-                if (!firstRealSlideInserted) {
-                  return { ...d, slides: [incomingSlide] };
-                }
-                return { ...d, slides: [...d.slides, incomingSlide] };
-              })
-            );
-
-            if (!firstRealSlideInserted) {
-              firstRealSlideInserted = true;
-              setActiveSlideId(incomingSlide.id);
-            }
-          }
-        }
+      if (hasAnimatedSlides) {
+        triggerPreviewAnim();
       }
 
       setChatMessages((prev) => [
@@ -534,27 +507,12 @@ export default function App() {
     setErrorBanner(null);
 
     try {
-      const res = await fetch('/api/ai/transform-slide', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          slide: targetSlide,
-          action,
-          deckTitle: activeDeck.title,
-          theme,
-        }),
+      const data = await transformSlideWithAI({
+        slide: targetSlide,
+        action,
+        deckTitle: activeDeck.title,
+        theme,
       });
-      const data = (await res.json()) as {
-        slide?: Slide;
-        speakerNotesOnly?: string;
-        triggerPreview?: boolean;
-        reply?: string;
-        error?: string;
-      };
-
-      if (!res.ok) {
-        throw new Error(data.error || 'NOPE AI không thể xử lý slide lúc này.');
-      }
 
       if (data.speakerNotesOnly !== undefined) {
         replaceActiveDeck((deck) => ({
@@ -580,7 +538,7 @@ export default function App() {
           {
             id: createId('msg'),
             role: 'assistant',
-            text: data.reply!,
+            text: data.reply,
             appliedAction: `Đã áp dụng lên slide "${targetSlide.title}"`,
             timestamp: new Date().toISOString(),
           },
@@ -605,65 +563,23 @@ export default function App() {
     setErrorBanner(null);
 
     try {
-      const res = await fetch('/api/ai/copilot', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          message: text,
-          deckTitle: activeDeck.title,
-          currentSlide: activeSlide,
-          allSlideTitles: activeDeck.slides.map((s) => s.title),
-          theme,
-        }),
+      const data = await copilotWithAI({
+        message: text,
+        deckTitle: activeDeck.title,
+        currentSlide: activeSlide,
+        allSlideTitles: activeDeck.slides.map((s) => s.title),
+        theme,
       });
-
-      const data = (await res.json()) as {
-        reply?: string;
-        operation?: 'none' | 'animate_current_slide' | 'update_current_slide' | 'add_slides';
-        animationPreset?: {
-          slideTransition?: SlideTransitionType;
-          textAnimation?: ElementAnimationType;
-          visualAnimation?: ElementAnimationType;
-        };
-        slides?: Slide[];
-        error?: string;
-      };
-
-      if (!res.ok) {
-        throw new Error(data.error || 'NOPE AI chưa thể phản hồi lúc này.');
-      }
 
       let appliedAction: string | undefined;
 
       if (data.operation === 'animate_current_slide') {
         const preset = data.animationPreset || {};
-        const slideTransition: SlideTransitionType = preset.slideTransition || 'slide';
-        const textAnim: ElementAnimationType = preset.textAnimation || 'slide-up';
-        const visualAnim: ElementAnimationType = preset.visualAnimation || 'float';
-
         replaceActiveDeck((deck) => ({
           ...deck,
-          slides: deck.slides.map((s) => {
-            if (s.id !== activeSlide.id) return s;
-            return {
-              ...s,
-              transition: slideTransition,
-              elements: s.elements.map((el, idx) => {
-                const isVisual =
-                  el.type === 'image' ||
-                  el.type === 'card' ||
-                  el.type === 'metric' ||
-                  el.type === 'chart';
-                const chosenAnim: ElementAnimationType =
-                  el.type === 'shape' ? 'fade-in' : isVisual ? visualAnim : textAnim;
-                return {
-                  ...el,
-                  animation: chosenAnim,
-                  animationDelay: Number((idx * 0.1).toFixed(2)),
-                };
-              }),
-            };
-          }),
+          slides: deck.slides.map((s) =>
+            s.id === activeSlide.id ? applyAnimationPresetToSlide(s, preset) : s
+          ),
         }));
         setViewMode('canvas');
         triggerPreviewAnim();
