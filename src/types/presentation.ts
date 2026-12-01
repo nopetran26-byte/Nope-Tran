@@ -35,6 +35,8 @@ export interface ChartDataPoint {
   value: number;
 }
 
+export type GeminiModelId = 'gemini-3-flash' | 'gemini-3.1-pro-preview';
+
 export interface SlideElement {
   id: string;
   type: SlideElementType;
@@ -53,6 +55,7 @@ export interface SlideElement {
   chartUnit?: string;
   imageUrl?: string;
   fontSize?: number;
+  fontFamily?: string;
   fontWeight?: 'normal' | 'medium' | 'semibold' | 'bold';
   textAlign?: 'left' | 'center' | 'right';
   color?: string;
@@ -71,6 +74,7 @@ export interface Slide {
   backgroundColor?: string;
   transition?: SlideTransitionType;
   speakerNotes: string;
+  imageKeyword?: string;
   elements: SlideElement[];
 }
 

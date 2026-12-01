@@ -10,9 +10,15 @@ import {
   X,
 } from 'lucide-react';
 import { SLIDE_THEMES } from '../data/themes';
-import { AIOutlineItem, SlideLayoutType } from '../types/presentation';
+import { AIOutlineItem, GeminiModelId, SlideLayoutType } from '../types/presentation';
 import { createId, LAYOUT_OPTIONS } from '../utils/slideLayouts';
-import { generateOutlineWithAI } from '../services/nopeAi';
+import {
+  DEFAULT_GEMINI_MODEL,
+  generateOutlineWithAI,
+  getEffectiveGeminiApiKey,
+  isApiKeyErrorMessage,
+} from '../services/nopeAi';
+import { TempApiKeyBox } from './TempApiKeyBox';
 
 export interface StreamGenerateRequest {
   prompt: string;
@@ -21,6 +27,7 @@ export interface StreamGenerateRequest {
   audience: string;
   motionStyle: 'dynamic' | 'subtle' | 'static';
   themeId: string;
+  model: GeminiModelId;
   outline?: AIOutlineItem[];
   suggestedTitle?: string;
 }
@@ -28,6 +35,7 @@ export interface StreamGenerateRequest {
 interface AIGeneratorModalProps {
   open: boolean;
   currentThemeId: string;
+  defaultModel?: GeminiModelId;
   onClose: () => void;
   onStartStreamGenerate: (req: StreamGenerateRequest) => void;
 }
@@ -50,22 +58,31 @@ const AUDIENCE_PRESETS = [
 export const AIGeneratorModal: React.FC<AIGeneratorModalProps> = ({
   open,
   currentThemeId,
+  defaultModel = DEFAULT_GEMINI_MODEL,
   onClose,
   onStartStreamGenerate,
 }) => {
   const [step, setStep] = useState<'prompt' | 'outline'>('prompt');
   const [prompt, setPrompt] = useState('');
-  const [slideCount, setSlideCount] = useState(6);
+  const [slideCountPreset, setSlideCountPreset] = useState<'4' | '6' | '8' | '10' | 'custom'>('6');
+  const [customSlideCount, setCustomSlideCount] = useState<number>(12);
   const [tone, setTone] = useState('Chuyên nghiệp & Thuyết phục');
   const [audience, setAudience] = useState('Ban lãnh đạo & Đối tác');
   const [motionStyle, setMotionStyle] = useState<'dynamic' | 'subtle' | 'static'>('dynamic');
+  const [model, setModel] = useState<GeminiModelId>(defaultModel);
   const [themeId, setThemeId] = useState(currentThemeId);
   const [deckTitle, setDeckTitle] = useState('');
   const [outline, setOutline] = useState<AIOutlineItem[]>([]);
   const [loadingOutline, setLoadingOutline] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [, setKeyVersion] = useState(0);
 
   if (!open) return null;
+
+  const effectiveSlideCount =
+    slideCountPreset === 'custom'
+      ? Math.max(1, Math.min(30, Math.round(Number(customSlideCount) || 1)))
+      : Number(slideCountPreset);
 
   const handleFetchOutline = async () => {
     if (!prompt.trim() || loadingOutline) return;
@@ -74,9 +91,10 @@ export const AIGeneratorModal: React.FC<AIGeneratorModalProps> = ({
     try {
       const data = await generateOutlineWithAI({
         prompt: prompt.trim(),
-        slideCount,
+        slideCount: effectiveSlideCount,
         tone,
         audience,
+        model,
       });
       if (!data.outline?.length) {
         throw new Error('NOPE AI chưa thể lập dàn ý lúc này.');
@@ -96,11 +114,12 @@ export const AIGeneratorModal: React.FC<AIGeneratorModalProps> = ({
     if (!prompt.trim() || loadingOutline) return;
     onStartStreamGenerate({
       prompt: prompt.trim(),
-      slideCount,
+      slideCount: effectiveSlideCount,
       tone,
       audience,
       motionStyle,
       themeId,
+      model,
     });
     setStep('prompt');
     onClose();
@@ -115,6 +134,7 @@ export const AIGeneratorModal: React.FC<AIGeneratorModalProps> = ({
       audience,
       motionStyle,
       themeId,
+      model,
       outline,
       suggestedTitle: deckTitle,
     });
@@ -180,15 +200,42 @@ export const AIGeneratorModal: React.FC<AIGeneratorModalProps> = ({
                   Số lượng slide
                 </label>
                 <select
-                  value={slideCount}
-                  onChange={(e) => setSlideCount(Number(e.target.value))}
+                  value={slideCountPreset}
+                  onChange={(e) =>
+                    setSlideCountPreset(e.target.value as '4' | '6' | '8' | '10' | 'custom')
+                  }
                   className="w-full px-3 py-2 text-xs font-medium text-slate-800 bg-white border border-slate-200 rounded-lg outline-none focus:border-blue-600"
                 >
-                  <option value={4}>4 slide (Ngắn gọn)</option>
-                  <option value={6}>6 slide (Tiêu chuẩn)</option>
-                  <option value={8}>8 slide (Chi tiết)</option>
-                  <option value={10}>10 slide (Chuyên sâu)</option>
+                  <option value="4">4 slide (Ngắn gọn)</option>
+                  <option value="6">6 slide (Tiêu chuẩn)</option>
+                  <option value="8">8 slide (Chi tiết)</option>
+                  <option value="10">10 slide (Chuyên sâu)</option>
+                  <option value="custom">Tùy chọn (Nhập số lượng...)</option>
                 </select>
+                {slideCountPreset === 'custom' && (
+                  <div className="mt-2 flex items-center gap-2">
+                    <input
+                      type="number"
+                      min={1}
+                      max={30}
+                      value={customSlideCount}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (val === '') {
+                          setCustomSlideCount(1);
+                          return;
+                        }
+                        const num = Math.max(1, Math.min(30, Number(val) || 1));
+                        setCustomSlideCount(num);
+                      }}
+                      className="w-24 px-2.5 py-1.5 text-xs font-semibold tabular-nums text-slate-900 bg-slate-50 border border-blue-300 rounded-lg outline-none focus:border-blue-600 focus:bg-white"
+                      aria-label="Nhập số lượng slide tùy chọn từ 1 đến 30"
+                    />
+                    <span className="text-[11px] text-slate-500 whitespace-nowrap">
+                      slide (1–30)
+                    </span>
+                  </div>
+                )}
               </div>
 
               <div>
@@ -243,44 +290,82 @@ export const AIGeneratorModal: React.FC<AIGeneratorModalProps> = ({
               </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-2">
-                Hiệu ứng chuyển động slide
-              </label>
-              <div className="grid grid-cols-3 gap-2">
-                {(
-                  [
-                    {
-                      id: 'dynamic',
-                      label: 'Sinh động',
-                      desc: 'Ảnh nổi & thẻ xuất hiện theo nhịp',
-                    },
-                    {
-                      id: 'subtle',
-                      label: 'Tinh tế',
-                      desc: 'Hiện dần mượt mà chuyên nghiệp',
-                    },
-                    {
-                      id: 'static',
-                      label: 'Tối giản',
-                      desc: 'Không dùng hiệu ứng chuyển động',
-                    },
-                  ] as const
-                ).map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => setMotionStyle(opt.id)}
-                    className={`px-3 py-2 rounded-lg border text-left transition-all ${
-                      motionStyle === opt.id
-                        ? 'border-blue-600 ring-2 ring-blue-600/15 bg-blue-50/40'
-                        : 'border-slate-200 hover:border-slate-300'
-                    }`}
-                  >
-                    <div className="text-xs font-semibold text-slate-900">{opt.label}</div>
-                    <div className="text-[11px] text-slate-500 truncate">{opt.desc}</div>
-                  </button>
-                ))}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-2">
+                  Mô hình NopeAI
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  {(
+                    [
+                      {
+                        id: 'gemini-3-flash',
+                        label: 'NopeAI Flash',
+                        desc: 'Mặc định · Tốc độ cao',
+                      },
+                      {
+                        id: 'gemini-3.1-pro-preview',
+                        label: 'NopeAI Pro',
+                        desc: 'Phân tích chuyên sâu',
+                      },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setModel(opt.id)}
+                      className={`px-3 py-2 rounded-lg border text-left transition-all ${
+                        model === opt.id
+                          ? 'border-blue-600 ring-2 ring-blue-600/15 bg-blue-50/40'
+                          : 'border-slate-200 hover:border-slate-300'
+                      }`}
+                    >
+                      <div className="text-xs font-semibold text-slate-900 truncate">{opt.label}</div>
+                      <div className="text-[11px] text-slate-500 truncate">{opt.desc}</div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-2">
+                  Hiệu ứng chuyển động slide
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  {(
+                    [
+                      {
+                        id: 'dynamic',
+                        label: 'Sinh động',
+                        desc: 'Ảnh nổi & thẻ mượt',
+                      },
+                      {
+                        id: 'subtle',
+                        label: 'Tinh tế',
+                        desc: 'Hiện dần chuyên nghiệp',
+                      },
+                      {
+                        id: 'static',
+                        label: 'Tối giản',
+                        desc: 'Tĩnh hoàn toàn',
+                      },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setMotionStyle(opt.id)}
+                      className={`px-2.5 py-2 rounded-lg border text-left transition-all ${
+                        motionStyle === opt.id
+                          ? 'border-blue-600 ring-2 ring-blue-600/15 bg-blue-50/40'
+                          : 'border-slate-200 hover:border-slate-300'
+                      }`}
+                    >
+                      <div className="text-xs font-semibold text-slate-900 truncate">{opt.label}</div>
+                      <div className="text-[11px] text-slate-500 truncate">{opt.desc}</div>
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
 
@@ -318,6 +403,15 @@ export const AIGeneratorModal: React.FC<AIGeneratorModalProps> = ({
               <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">
                 {error}
               </div>
+            )}
+
+            {(!getEffectiveGeminiApiKey() || isApiKeyErrorMessage(error)) && (
+              <TempApiKeyBox
+                onSaved={() => {
+                  setError(null);
+                  setKeyVersion((v) => v + 1);
+                }}
+              />
             )}
 
             <div className="flex items-center justify-between gap-2.5 pt-2 border-t border-slate-100">

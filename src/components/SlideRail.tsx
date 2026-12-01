@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { ArrowDown, ArrowUp, Copy, Plus, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Copy, Plus, Sparkles, Trash2 } from 'lucide-react';
 import { Slide, SlideLayoutType, SlideTheme } from '../types/presentation';
 import { LAYOUT_OPTIONS } from '../utils/slideLayouts';
 import { SlideRenderer } from './SlideRenderer';
@@ -10,6 +10,7 @@ interface SlideRailProps {
   theme: SlideTheme;
   onSelectSlide: (id: string) => void;
   onAddSlide: (layout: SlideLayoutType) => void;
+  onOpenAddSlideAI: () => void;
   onDuplicateSlide: (id: string) => void;
   onDeleteSlide: (id: string) => void;
   onMoveSlide: (id: string, direction: 'up' | 'down') => void;
@@ -21,6 +22,7 @@ export const SlideRail: React.FC<SlideRailProps> = ({
   theme,
   onSelectSlide,
   onAddSlide,
+  onOpenAddSlideAI,
   onDuplicateSlide,
   onDeleteSlide,
   onMoveSlide,
@@ -40,23 +42,36 @@ export const SlideRail: React.FC<SlideRailProps> = ({
 
   return (
     <aside className="order-2 md:order-1 w-full md:w-56 h-[86px] md:h-full shrink-0 bg-white border-t md:border-t-0 md:border-r border-slate-200 flex flex-row md:flex-col relative z-20">
-      {/* Header / Add Slide button */}
+      {/* Header / Add Slide buttons */}
       <div
-        className="px-2.5 md:p-3 border-r md:border-r-0 md:border-b border-slate-100 flex flex-col md:flex-row items-center justify-center md:justify-between gap-1 md:gap-2 relative shrink-0"
+        className="px-2 md:p-3 border-r md:border-r-0 md:border-b border-slate-100 flex flex-row md:flex-col items-center md:items-stretch justify-center gap-1.5 md:gap-2 relative shrink-0"
         ref={pickerRef}
       >
-        <span className="text-[11px] md:text-xs font-semibold text-slate-500 tabular-nums whitespace-nowrap">
-          {slides.length} slide
-        </span>
+        <div className="flex items-center justify-between gap-1.5">
+          <span className="hidden md:inline text-xs font-semibold text-slate-500 tabular-nums whitespace-nowrap">
+            {slides.length} slide
+          </span>
+          <button
+            type="button"
+            onClick={() => setPickerOpen((v) => !v)}
+            className="inline-flex items-center gap-1 px-2 md:px-2.5 py-1.5 md:py-1 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md transition-colors whitespace-nowrap shrink-0"
+            title="Thêm slide thủ công"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span className="hidden md:inline">Thêm slide</span>
+            <span className="md:hidden">Thêm</span>
+          </button>
+        </div>
+
         <button
           type="button"
-          onClick={() => setPickerOpen((v) => !v)}
-          className="inline-flex items-center gap-1 px-2.5 py-1.5 md:py-1 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md transition-colors whitespace-nowrap shrink-0"
-          title="Thêm slide mới"
+          onClick={onOpenAddSlideAI}
+          className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200/80 rounded-md transition-colors whitespace-nowrap shrink-0"
+          title="Chèn thêm slide mới được tạo bởi NOPE AI"
         >
-          <Plus className="w-3.5 h-3.5" />
-          <span className="hidden md:inline">Thêm slide</span>
-          <span className="md:hidden">Thêm</span>
+          <Sparkles className="w-3.5 h-3.5 shrink-0" />
+          <span className="hidden md:inline">+ Thêm slide bằng AI</span>
+          <span className="md:hidden">+ AI</span>
         </button>
 
         {pickerOpen && (

@@ -8,6 +8,7 @@ import {
   FolderOpen,
   Heading1,
   Image as ImageIcon,
+  KeyRound,
   Layers,
   LayoutGrid,
   List,
@@ -24,7 +25,9 @@ import {
 } from 'lucide-react';
 import { SLIDE_THEMES } from '../data/themes';
 import { SlideElementType, SlideTheme } from '../types/presentation';
+import { getEffectiveGeminiApiKey, hasEnvGeminiApiKey } from '../services/nopeAi';
 import { NopeLogo } from './NopeLogo';
+import { TempApiKeyBox } from './TempApiKeyBox';
 
 interface TopBarProps {
   deckTitle: string;
@@ -87,6 +90,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   const [insertOpen, setInsertOpen] = useState(false);
   const [themeMenuOpen, setThemeMenuOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [apiSettingsOpen, setApiSettingsOpen] = useState(false);
+  const [, setKeyTick] = useState(0);
 
   const insertRef = useRef<HTMLDivElement>(null);
   const themeRef = useRef<HTMLDivElement>(null);
@@ -522,6 +527,37 @@ export const TopBar: React.FC<TopBarProps> = ({
                 <FileJson className="w-4 h-4 text-slate-500" />
                 <span>Xuất file JSON sao lưu</span>
               </button>
+
+              <div className="border-t border-slate-100 mt-1.5 pt-1.5">
+                <button
+                  type="button"
+                  onClick={() => setApiSettingsOpen((v) => !v)}
+                  className="w-full px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100 flex items-center justify-between gap-2"
+                >
+                  <span className="inline-flex items-center gap-2.5">
+                    <KeyRound className="w-4 h-4 text-slate-500" />
+                    <span>Cài đặt API Key</span>
+                  </span>
+                  <span
+                    className={`text-[10px] font-semibold px-1.5 py-0.5 rounded ${
+                      hasEnvGeminiApiKey() || getEffectiveGeminiApiKey()
+                        ? 'bg-emerald-50 text-emerald-700'
+                        : 'bg-amber-50 text-amber-700'
+                    }`}
+                  >
+                    {hasEnvGeminiApiKey()
+                      ? 'Môi trường'
+                      : getEffectiveGeminiApiKey()
+                      ? 'Đã lưu tạm'
+                      : 'Chưa có'}
+                  </span>
+                </button>
+                {apiSettingsOpen && (
+                  <div className="px-3 pt-1 pb-2">
+                    <TempApiKeyBox compact onSaved={() => setKeyTick((t) => t + 1)} />
+                  </div>
+                )}
+              </div>
             </div>
           )}
         </div>

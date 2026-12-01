@@ -11,6 +11,7 @@ import {
 import {
   AIChatMessage,
   ElementAnimationType,
+  GeminiModelId,
   Slide,
   SlideElement,
   SlideLayoutType,
@@ -19,6 +20,8 @@ import {
 } from '../types/presentation';
 import { SLIDE_THEMES } from '../data/themes';
 import { LAYOUT_OPTIONS } from '../utils/slideLayouts';
+import { getEffectiveGeminiApiKey } from '../services/nopeAi';
+import { TempApiKeyBox } from './TempApiKeyBox';
 
 interface RightPanelProps {
   activeSlide: Slide;
@@ -31,7 +34,10 @@ interface RightPanelProps {
   onCommitElementHistory: () => void;
   onTriggerPreviewAnim: () => void;
   onOpenAIGenerator: () => void;
+  onOpenAddSlideAI: () => void;
   onTransformSlide: (action: string) => void;
+  aiModel: GeminiModelId;
+  onChangeAiModel: (model: GeminiModelId) => void;
   chatMessages: AIChatMessage[];
   onSendChatMessage: (text: string) => void;
   aiBusy: boolean;
@@ -51,9 +57,10 @@ const QUICK_AI_ACTIONS = [
 ];
 
 const COPILOT_SUGGESTIONS = [
+  'Đổi nền slide sang xanh đậm',
+  'Làm chữ to hơn và căn giữa',
+  'Thêm 1 thẻ KPI nổi bật',
   'Tạo hiệu ứng ảnh động cho slide này',
-  'Thêm hiệu ứng sinh động cho toàn bộ bài',
-  'Thêm 1 slide biểu đồ tăng trưởng',
 ];
 
 const COLOR_SWATCHES = [
@@ -80,7 +87,10 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   onCommitElementHistory,
   onTriggerPreviewAnim,
   onOpenAIGenerator,
+  onOpenAddSlideAI,
   onTransformSlide,
+  aiModel,
+  onChangeAiModel,
   chatMessages,
   onSendChatMessage,
   aiBusy,
@@ -88,6 +98,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
 }) => {
   const [tab, setTab] = useState<'ai' | 'design'>('ai');
   const [input, setInput] = useState('');
+  const [, setKeyVersion] = useState(0);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -161,8 +172,8 @@ export const RightPanel: React.FC<RightPanelProps> = ({
 
         {tab === 'ai' ? (
           <div className="flex-1 flex flex-col min-h-0">
-            {/* Top Action: Generate Full Deck */}
-            <div className="p-3.5 border-b border-slate-100 space-y-3 shrink-0">
+            {/* Top Actions: Generate Full Deck & Add Single Slide with AI */}
+            <div className="p-3.5 border-b border-slate-100 space-y-2.5 shrink-0">
               <button
                 type="button"
                 onClick={onOpenAIGenerator}
@@ -170,6 +181,16 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               >
                 <Wand2 className="w-3.5 h-3.5" />
                 <span>Tạo trọn bộ slide bằng NOPE AI</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onOpenAddSlideAI}
+                disabled={aiBusy}
+                className="w-full py-2 px-3 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200/80 text-xs font-semibold rounded-lg flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50 whitespace-nowrap"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>+ Thêm slide bằng AI</span>
               </button>
 
               <div>
@@ -228,6 +249,34 @@ export const RightPanel: React.FC<RightPanelProps> = ({
 
             {/* Prompt Composer */}
             <form onSubmit={handleSubmit} className="p-3 border-t border-slate-200 bg-white space-y-2 shrink-0">
+              {!getEffectiveGeminiApiKey() && (
+                <TempApiKeyBox onSaved={() => setKeyVersion((v) => v + 1)} />
+              )}
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-medium text-slate-500">Mô hình NopeAI</span>
+                <div className="inline-flex p-0.5 bg-slate-100 rounded-md">
+                  {(
+                    [
+                      { id: 'gemini-3-flash', label: 'NopeAI Flash' },
+                      { id: 'gemini-3.1-pro-preview', label: 'NopeAI Pro' },
+                    ] as const
+                  ).map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => onChangeAiModel(m.id)}
+                      className={`px-2 py-0.5 text-[11px] font-semibold rounded transition-colors whitespace-nowrap ${
+                        aiModel === m.id
+                          ? 'bg-white text-blue-700 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               <div className="flex flex-wrap gap-1">
                 {COPILOT_SUGGESTIONS.map((chip) => (
                   <button
@@ -252,7 +301,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                       handleSubmit(e);
                     }
                   }}
-                  placeholder="Nhờ NOPE AI sửa slide này hoặc thêm slide mới..."
+                  placeholder="Nhờ NOPE AI tô màu nền, sửa chữ, thêm KPI hoặc thêm slide..."
                   className="w-full pr-10 pl-3 py-2 text-xs text-slate-800 bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-blue-600 focus:bg-white resize-none"
                 />
                 <button

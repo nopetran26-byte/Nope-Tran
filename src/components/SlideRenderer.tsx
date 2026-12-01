@@ -481,8 +481,10 @@ export const SlideRenderer: React.FC<SlideRendererProps> = ({
             height: CANVAS_HEIGHT,
             transform: `scale(${scale})`,
             transformOrigin: 'top left',
-            backgroundColor: bg,
-            backgroundImage: theme.isDark
+            backgroundColor: bg.includes('gradient(') ? theme.bg : bg,
+            backgroundImage: bg.includes('gradient(')
+              ? bg
+              : theme.isDark
               ? `radial-gradient(circle at 88% 12%, ${theme.accent}1E 0%, transparent 46%), radial-gradient(circle at 12% 92%, ${theme.accent}12 0%, transparent 42%)`
               : `radial-gradient(circle at 88% 12%, ${theme.accent}12 0%, transparent 46%), radial-gradient(circle at 12% 92%, ${theme.accent}0A 0%, transparent 42%)`,
             fontFamily: theme.bodyFont,
@@ -579,7 +581,9 @@ export const SlideRenderer: React.FC<SlideRendererProps> = ({
                         onPointerDown={(e) => e.stopPropagation()}
                         className="w-full h-full bg-transparent resize-none outline-none p-1"
                         style={{
-                          fontFamily: el.type === 'heading' ? theme.displayFont : theme.bodyFont,
+                          fontFamily:
+                            el.fontFamily ||
+                            (el.type === 'heading' ? theme.displayFont : theme.bodyFont),
                           fontSize: el.fontSize ?? (el.type === 'heading' ? 32 : 16),
                           fontWeight: el.fontWeight ?? (el.type === 'heading' ? 'bold' : 'normal'),
                           textAlign: el.textAlign ?? 'left',
@@ -593,7 +597,9 @@ export const SlideRenderer: React.FC<SlideRendererProps> = ({
                       <div
                         className="w-full h-full overflow-hidden whitespace-pre-wrap"
                         style={{
-                          fontFamily: el.type === 'heading' ? theme.displayFont : theme.bodyFont,
+                          fontFamily:
+                            el.fontFamily ||
+                            (el.type === 'heading' ? theme.displayFont : theme.bodyFont),
                           fontSize: el.fontSize ?? (el.type === 'heading' ? 32 : 16),
                           fontWeight: el.fontWeight ?? (el.type === 'heading' ? 'bold' : 'normal'),
                           textAlign: el.textAlign ?? 'left',
@@ -625,8 +631,10 @@ export const SlideRenderer: React.FC<SlideRendererProps> = ({
                         onPointerDown={(e) => e.stopPropagation()}
                         className="w-full h-full bg-transparent resize-none outline-none p-1 leading-relaxed"
                         style={{
-                          fontFamily: theme.bodyFont,
+                          fontFamily: el.fontFamily || theme.bodyFont,
                           fontSize: el.fontSize ?? 16,
+                          fontWeight: el.fontWeight ?? 'normal',
+                          textAlign: el.textAlign ?? 'left',
                           color: el.color || theme.textPrimary,
                         }}
                         placeholder="Mỗi dòng là một gạch đầu dòng..."
@@ -635,8 +643,10 @@ export const SlideRenderer: React.FC<SlideRendererProps> = ({
                       <ul
                         className="w-full h-full space-y-3 overflow-hidden"
                         style={{
-                          fontFamily: theme.bodyFont,
+                          fontFamily: el.fontFamily || theme.bodyFont,
                           fontSize: el.fontSize ?? 16,
+                          fontWeight: el.fontWeight ?? 'normal',
+                          textAlign: el.textAlign ?? 'left',
                           color: el.color || theme.textPrimary,
                           lineHeight: 1.48,
                         }}

@@ -6,10 +6,12 @@ import { getThemeById } from './data/themes';
 import {
   AIChatMessage,
   Deck,
+  GeminiModelId,
   Slide,
   SlideElement,
   SlideElementType,
   SlideLayoutType,
+  SlideTheme,
 } from './types/presentation';
 import {
   createElement,
@@ -20,7 +22,12 @@ import {
 import { exportDeckToPptx } from './utils/pptxExport';
 import {
   applyAnimationPresetToSlide,
+  CopilotAction,
   copilotWithAI,
+  DEFAULT_GEMINI_MODEL,
+  generateSingleSlideWithAI,
+  getEffectiveGeminiApiKey,
+  isApiKeyErrorMessage,
   streamDeckWithAI,
   transformSlideWithAI,
 } from './services/nopeAi';
@@ -30,9 +37,11 @@ import { CanvasStage } from './components/CanvasStage';
 import { GammaFlowView } from './components/GammaFlowView';
 import { RightPanel } from './components/RightPanel';
 import { AIGeneratorModal, StreamGenerateRequest } from './components/AIGeneratorModal';
+import { AddSlideAIModal, InsertSlidePosition } from './components/AddSlideAIModal';
 import { DeckLibraryModal } from './components/DeckLibraryModal';
 import { PresentMode } from './components/PresentMode';
 import { BrandIntroOverlay } from './components/BrandIntroOverlay';
+import { TempApiKeyBox } from './components/TempApiKeyBox';
 
 const STORAGE_DECKS_KEY = 'nope_slides_decks_v3';
 const LEGACY_STORAGE_KEYS = ['nope_slides_decks_v2', 'nope_slides_decks_v1'];
@@ -70,6 +79,71 @@ function loadInitialDecks(): Deck[] {
   return STARTER_DECKS;
 }
 
+function isConclusionSlide(slide?: Slide): boolean {
+  if (!slide) return false;
+  const title = (slide.title || '').toLowerCase();
+  const heading = (
+    slide.elements.find((e) => e.type === 'heading')?.content || ''
+  ).toLowerCase();
+  const combined = `${title} ${heading}`;
+  return [
+    'kết luận',
+    'tổng kết',
+    'lời cảm ơn',
+    'cảm ơn',
+    'hỏi đáp',
+    'q&a',
+    'conclusion',
+    'summary',
+    'thank',
+  ].some((kw) => combined.includes(kw));
+}
+
+function applyThemeToSlides(
+  slides: Slide[],
+  oldTheme: SlideTheme,
+  newTheme: SlideTheme
+): Slide[] {
+  return slides.map((slide) => ({
+    ...slide,
+    backgroundColor: undefined,
+    elements: slide.elements.map((el) => {
+      if (el.type === 'shape') {
+        return {
+          ...el,
+          bgColor: el.bgColor === oldTheme.border ? newTheme.border : newTheme.accent,
+        };
+      }
+      if (el.type === 'card') {
+        const isHighlighted = el.borderColor === oldTheme.accent;
+        return {
+          ...el,
+          color: el.color === oldTheme.accent ? newTheme.accent : newTheme.textPrimary,
+          bgColor: newTheme.surface,
+          borderColor: isHighlighted ? newTheme.accent : newTheme.border,
+        };
+      }
+      if (el.type === 'metric' || el.type === 'chart') {
+        return {
+          ...el,
+          color: newTheme.accent,
+          bgColor: newTheme.surface,
+          borderColor: newTheme.border,
+        };
+      }
+
+      let nextColor = newTheme.textPrimary;
+      if (el.color === oldTheme.accent) nextColor = newTheme.accent;
+      else if (el.color === oldTheme.textSecondary) nextColor = newTheme.textSecondary;
+
+      return {
+        ...el,
+        color: nextColor,
+      };
+    }),
+  }));
+}
+
 export default function App() {
   const [decks, setDecks] = useState<Deck[]>(loadInitialDecks);
   const [activeDeckId, setActiveDeckId] = useState<string>(() => {
@@ -105,6 +179,10 @@ export default function App() {
 
   const [showBrandIntro, setShowBrandIntro] = useState(true);
   const [aiModalOpen, setAiModalOpen] = useState(false);
+  const [addSlideAIOpen, setAddSlideAIOpen] = useState(false);
+  const [addSlideAIBusy, setAddSlideAIBusy] = useState(false);
+  const [addSlideAIError, setAddSlideAIError] = useState<string | null>(null);
+  const [aiModel, setAiModel] = useState<GeminiModelId>(DEFAULT_GEMINI_MODEL);
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [presenting, setPresenting] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -401,46 +479,7 @@ export default function App() {
     replaceActiveDeck((deck) => ({
       ...deck,
       themeId: newTheme.id,
-      slides: deck.slides.map((slide) => ({
-        ...slide,
-        backgroundColor: undefined,
-        elements: slide.elements.map((el) => {
-          if (el.type === 'shape') {
-            return {
-              ...el,
-              bgColor:
-                el.bgColor === oldTheme.border ? newTheme.border : newTheme.accent,
-            };
-          }
-          if (el.type === 'card') {
-            const isHighlighted = el.borderColor === oldTheme.accent;
-            return {
-              ...el,
-              color:
-                el.color === oldTheme.accent ? newTheme.accent : newTheme.textPrimary,
-              bgColor: newTheme.surface,
-              borderColor: isHighlighted ? newTheme.accent : newTheme.border,
-            };
-          }
-          if (el.type === 'metric' || el.type === 'chart') {
-            return {
-              ...el,
-              color: newTheme.accent,
-              bgColor: newTheme.surface,
-              borderColor: newTheme.border,
-            };
-          }
-
-          let nextColor = newTheme.textPrimary;
-          if (el.color === oldTheme.accent) nextColor = newTheme.accent;
-          else if (el.color === oldTheme.textSecondary) nextColor = newTheme.textSecondary;
-
-          return {
-            ...el,
-            color: nextColor,
-          };
-        }),
-      })),
+      slides: applyThemeToSlides(deck.slides, oldTheme, newTheme),
     }));
   };
 
@@ -454,7 +493,7 @@ export default function App() {
     setSelectedElementId(null);
   };
 
-  // Real-time browser-side Streaming Deck Generation via @google/genai
+  // Client-side Deck Generation via @google/genai (JSON generateContent)
   const handleStartStreamGenerate = async (req: StreamGenerateRequest) => {
     const chosenTheme = getThemeById(req.themeId);
     const newDeckId = createId('deck');
@@ -472,6 +511,7 @@ export default function App() {
       slides: [placeholderSlide],
     };
 
+    setAiModel(req.model);
     setDecks((prev) => [newDeck, ...prev]);
     setActiveDeckId(newDeckId);
     setActiveSlideId(placeholderSlide.id);
@@ -492,6 +532,7 @@ export default function App() {
         tone: req.tone,
         audience: req.audience,
         motionStyle: req.motionStyle,
+        model: req.model,
         outline: req.outline,
         theme: chosenTheme,
         onTitle: (deckTitle) => {
@@ -548,6 +589,78 @@ export default function App() {
     }
   };
 
+  const handleAddSlideWithAI = async (req: {
+    idea: string;
+    position: InsertSlidePosition;
+    model: GeminiModelId;
+  }) => {
+    setAiModel(req.model);
+    setAddSlideAIBusy(true);
+    setAddSlideAIError(null);
+
+    try {
+      const slides = activeDeck.slides;
+      const lastIsConclusion =
+        slides.length >= 2 && isConclusionSlide(slides[slides.length - 1]);
+      const currentIdx = slides.findIndex((s) => s.id === activeSlide.id);
+
+      let insertIndex = slides.length;
+      let insertContext = 'Chèn vào cuối bài thuyết trình';
+
+      if (
+        req.position === 'before_conclusion' ||
+        (req.position === 'smart' && lastIsConclusion)
+      ) {
+        insertIndex = lastIsConclusion ? slides.length - 1 : slides.length;
+        insertContext = lastIsConclusion
+          ? `Chèn ngay trước slide Kết luận "${slides[slides.length - 1].title}"`
+          : 'Chèn vào cuối bài thuyết trình';
+      } else if (req.position === 'after_current' || req.position === 'smart') {
+        insertIndex = currentIdx >= 0 ? currentIdx + 1 : slides.length;
+        insertContext = `Chèn ngay sau slide "${activeSlide.title}"`;
+      }
+
+      const newSlide = await generateSingleSlideWithAI({
+        idea: req.idea,
+        deckTitle: activeDeck.title,
+        existingSlides: slides.map((s) => ({ title: s.title, layout: s.layout })),
+        insertContext,
+        theme,
+        model: req.model,
+      });
+
+      replaceActiveDeck((deck) => {
+        const nextSlides = [...deck.slides];
+        const safeIdx = Math.max(0, Math.min(insertIndex, nextSlides.length));
+        nextSlides.splice(safeIdx, 0, newSlide);
+        return { ...deck, slides: nextSlides };
+      });
+
+      setActiveSlideId(newSlide.id);
+      setSelectedElementId(null);
+      setEditingElementId(null);
+      triggerPreviewAnim();
+      setAddSlideAIOpen(false);
+
+      setChatMessages((prev) => [
+        ...prev,
+        {
+          id: createId('msg'),
+          role: 'assistant',
+          text: `Đã tạo và chèn slide mới "${newSlide.title}" đồng bộ với chủ đề ${theme.name}.`,
+          appliedAction: `Chèn slide tại vị trí #${insertIndex + 1}`,
+          timestamp: new Date().toISOString(),
+        },
+      ]);
+    } catch (err) {
+      setAddSlideAIError(
+        err instanceof Error ? err.message : 'Không thể tạo slide mới lúc này.'
+      );
+    } finally {
+      setAddSlideAIBusy(false);
+    }
+  };
+
   const handleTransformSlide = async (slideId: string, action: string) => {
     const targetSlide = activeDeck.slides.find((s) => s.id === slideId);
     if (!targetSlide || aiBusy) return;
@@ -587,6 +700,7 @@ export default function App() {
         action,
         deckTitle: activeDeck.title,
         theme,
+        model: aiModel,
       });
 
       if (data.speakerNotesOnly !== undefined) {
@@ -642,55 +756,235 @@ export default function App() {
         message: text,
         deckTitle: activeDeck.title,
         currentSlide: activeSlide,
+        selectedElementId,
         allSlideTitles: activeDeck.slides.map((s) => s.title),
         theme,
+        model: aiModel,
       });
 
-      let appliedAction: string | undefined;
+      let nextDeck: Deck = activeDeck;
+      let workingTheme = theme;
+      let focusSlideId = activeSlide.id;
+      let newSelectedElementId: string | null = selectedElementId;
+      let shouldTriggerAnim = false;
+      let shouldSwitchToCanvas = false;
+      let addedElementsCount = 0;
+      const appliedLabels: string[] = [];
 
-      if (data.operation === 'animate_all_slides') {
-        const preset = data.animationPreset || {};
-        replaceActiveDeck((deck) => ({
-          ...deck,
-          slides: deck.slides.map((s) => applyAnimationPresetToSlide(s, preset)),
-        }));
-        setViewMode('canvas');
-        triggerPreviewAnim();
-        appliedAction = `Đã thêm hiệu ứng động cho toàn bộ ${activeDeck.slides.length} slide`;
-      } else if (data.operation === 'animate_current_slide') {
-        const preset = data.animationPreset || {};
-        replaceActiveDeck((deck) => ({
-          ...deck,
-          slides: deck.slides.map((s) =>
-            s.id === activeSlide.id ? applyAnimationPresetToSlide(s, preset) : s
-          ),
-        }));
-        setViewMode('canvas');
-        triggerPreviewAnim();
-        appliedAction = `Đã thêm hiệu ứng chuyển động lên slide "${activeSlide.title}"`;
-      } else if (data.operation === 'update_current_slide' && data.slides?.[0]) {
-        const updated: Slide = { ...data.slides[0], id: activeSlide.id };
-        replaceActiveDeck((deck) => ({
-          ...deck,
-          slides: deck.slides.map((s) => (s.id === activeSlide.id ? updated : s)),
-        }));
-        if (updated.elements.some((el) => el.animation && el.animation !== 'none')) {
+      const applyToFocusSlide = (fn: (s: Slide) => Slide) => {
+        nextDeck = {
+          ...nextDeck,
+          slides: nextDeck.slides.map((s) => (s.id === focusSlideId ? fn(s) : s)),
+        };
+      };
+
+      for (const act of data.actions as CopilotAction[]) {
+        if (act.type === 'UPDATE_BACKGROUND' && act.backgroundColor) {
+          if (act.scope === 'all') {
+            nextDeck = {
+              ...nextDeck,
+              slides: nextDeck.slides.map((s) => ({
+                ...s,
+                backgroundColor: act.backgroundColor,
+              })),
+            };
+            appliedLabels.push('Đổi nền toàn bài');
+          } else {
+            applyToFocusSlide((s) => ({ ...s, backgroundColor: act.backgroundColor }));
+            appliedLabels.push('Đổi nền slide hiện tại');
+          }
+          shouldSwitchToCanvas = true;
+        } else if (act.type === 'UPDATE_STYLE') {
+          const target = act.target || 'all_text';
+          applyToFocusSlide((s) => ({
+            ...s,
+            elements: s.elements.map((el) => {
+              if (el.type === 'image' || el.type === 'shape') return el;
+              const matches =
+                target === 'selected'
+                  ? selectedElementId
+                    ? el.id === selectedElementId
+                    : true
+                  : target === 'heading'
+                  ? el.type === 'heading'
+                  : target === 'body'
+                  ? el.type === 'text' ||
+                    el.type === 'bullets' ||
+                    el.type === 'card' ||
+                    el.type === 'metric'
+                  : true;
+              if (!matches) return el;
+
+              let nextFontSize = el.fontSize;
+              if (typeof act.fontSize === 'number' && act.fontSize > 0) {
+                nextFontSize = Math.max(10, Math.min(72, act.fontSize));
+              } else if (typeof act.fontSizeDelta === 'number' && act.fontSizeDelta !== 0) {
+                nextFontSize = Math.max(
+                  10,
+                  Math.min(72, (el.fontSize || 16) + act.fontSizeDelta)
+                );
+              }
+
+              return {
+                ...el,
+                color: act.color || el.color,
+                fontSize: nextFontSize,
+                fontFamily: act.fontFamily || el.fontFamily,
+                textAlign: act.textAlign || el.textAlign,
+                fontWeight: act.fontWeight || el.fontWeight,
+              };
+            }),
+          }));
+          shouldSwitchToCanvas = true;
+          appliedLabels.push('Cập nhật kiểu chữ / màu sắc');
+        } else if (act.type === 'UPDATE_CONTENT') {
+          const updateMap = new Map(
+            (act.elementUpdates || []).map((u) => [u.elementId, u])
+          );
+          applyToFocusSlide((s) => ({
+            ...s,
+            title: act.title || s.title,
+            speakerNotes:
+              act.speakerNotes !== undefined ? act.speakerNotes : s.speakerNotes,
+            elements: s.elements.map((el) => {
+              const patch = updateMap.get(el.id);
+              if (!patch) return el;
+              return {
+                ...el,
+                content: patch.content !== undefined ? patch.content : el.content,
+                subcontent:
+                  patch.subcontent !== undefined ? patch.subcontent : el.subcontent,
+                badge: patch.badge !== undefined ? patch.badge : el.badge,
+                items:
+                  Array.isArray(patch.items) && patch.items.length > 0
+                    ? patch.items
+                    : el.items,
+              };
+            }),
+          }));
+          shouldSwitchToCanvas = true;
+          appliedLabels.push('Chỉnh sửa nội dung trên slide');
+        } else if (act.type === 'ADD_ELEMENT') {
+          const currentFocusSlide = nextDeck.slides.find((s) => s.id === focusSlideId);
+          if (currentFocusSlide) {
+            const maxZ = Math.max(
+              ...currentFocusSlide.elements.map((e) => e.zIndex),
+              0
+            );
+            const base = createElement(
+              act.elementType || 'card',
+              workingTheme,
+              maxZ + 1
+            );
+            const newEl: SlideElement = {
+              ...base,
+              x: Math.min(620, base.x + addedElementsCount * 36),
+              y: Math.min(340, base.y + addedElementsCount * 24),
+              content: act.content ?? base.content,
+              subcontent: act.subcontent ?? base.subcontent,
+              badge: act.badge ?? base.badge,
+              items:
+                Array.isArray(act.items) && act.items.length > 0
+                  ? act.items
+                  : base.items,
+              chartType: act.chartType ?? base.chartType,
+              chartData:
+                Array.isArray(act.chartData) && act.chartData.length >= 2
+                  ? act.chartData
+                  : base.chartData,
+              bgColor: act.bgColor ?? base.bgColor,
+              color: act.color ?? base.color,
+            };
+            addedElementsCount++;
+            applyToFocusSlide((s) => ({
+              ...s,
+              elements: [...s.elements, newEl],
+            }));
+            newSelectedElementId = newEl.id;
+            shouldSwitchToCanvas = true;
+            shouldTriggerAnim = true;
+            appliedLabels.push(`Thêm ${act.elementType || 'card'} lên slide`);
+          }
+        } else if (act.type === 'APPLY_THEME' && act.themeId) {
+          const nextTheme = getThemeById(act.themeId);
+          nextDeck = {
+            ...nextDeck,
+            themeId: nextTheme.id,
+            slides: applyThemeToSlides(nextDeck.slides, workingTheme, nextTheme),
+          };
+          workingTheme = nextTheme;
+          appliedLabels.push(`Áp dụng chủ đề ${nextTheme.name}`);
+        } else if (act.type === 'ANIMATE_SLIDE') {
+          const preset = act.animationPreset || {};
+          applyToFocusSlide((s) => applyAnimationPresetToSlide(s, preset));
+          shouldSwitchToCanvas = true;
+          shouldTriggerAnim = true;
+          appliedLabels.push('Thêm hiệu ứng động cho slide');
+        } else if (act.type === 'ANIMATE_DECK') {
+          const preset = act.animationPreset || {};
+          nextDeck = {
+            ...nextDeck,
+            slides: nextDeck.slides.map((s) => applyAnimationPresetToSlide(s, preset)),
+          };
+          shouldSwitchToCanvas = true;
+          shouldTriggerAnim = true;
+          appliedLabels.push(`Hiệu ứng toàn bài (${nextDeck.slides.length} slide)`);
+        } else if (act.type === 'REPLACE_SLIDE' && act.slides?.[0]) {
+          const replacement: Slide = { ...act.slides[0], id: focusSlideId };
+          applyToFocusSlide(() => replacement);
+          shouldSwitchToCanvas = true;
+          if (replacement.elements.some((el) => el.animation && el.animation !== 'none')) {
+            shouldTriggerAnim = true;
+          }
+          appliedLabels.push(`Cập nhật bố cục slide "${replacement.title}"`);
+        } else if (
+          act.type === 'ADD_SLIDES' &&
+          act.slides &&
+          act.slides.length > 0
+        ) {
+          const newSlides = act.slides;
+          const nextSlides = [...nextDeck.slides];
+          const conclusionLast =
+            nextSlides.length >= 2 &&
+            isConclusionSlide(nextSlides[nextSlides.length - 1]);
+          let insertIdx = nextSlides.findIndex((s) => s.id === focusSlideId) + 1;
+
+          if (act.insertPosition === 'before_conclusion' && conclusionLast) {
+            insertIdx = nextSlides.length - 1;
+          } else if (act.insertPosition === 'end') {
+            insertIdx = nextSlides.length;
+          } else if (insertIdx <= 0) {
+            insertIdx = nextSlides.length;
+          }
+
+          nextSlides.splice(insertIdx, 0, ...newSlides);
+          nextDeck = { ...nextDeck, slides: nextSlides };
+          focusSlideId = newSlides[0].id;
+          if (
+            newSlides.some((s) =>
+              s.elements.some((el) => el.animation && el.animation !== 'none')
+            )
+          ) {
+            shouldTriggerAnim = true;
+          }
+          appliedLabels.push(`Thêm ${newSlides.length} slide mới`);
+        }
+      }
+
+      if (appliedLabels.length > 0) {
+        replaceActiveDeck(() => nextDeck, true);
+        if (focusSlideId !== activeSlide.id) {
+          setActiveSlideId(focusSlideId);
+        }
+        if (newSelectedElementId !== selectedElementId) {
+          setSelectedElementId(newSelectedElementId);
+        }
+        if (shouldSwitchToCanvas) {
+          setViewMode('canvas');
+        }
+        if (shouldTriggerAnim) {
           triggerPreviewAnim();
         }
-        appliedAction = `Đã cập nhật slide "${updated.title}"`;
-      } else if (data.operation === 'add_slides' && data.slides && data.slides.length > 0) {
-        const newSlides = data.slides;
-        replaceActiveDeck((deck) => {
-          const idx = deck.slides.findIndex((s) => s.id === activeSlide.id);
-          const nextSlides = [...deck.slides];
-          nextSlides.splice(idx + 1, 0, ...newSlides);
-          return { ...deck, slides: nextSlides };
-        });
-        setActiveSlideId(newSlides[0].id);
-        if (newSlides.some((s) => s.elements.some((el) => el.animation && el.animation !== 'none'))) {
-          triggerPreviewAnim();
-        }
-        appliedAction = `Đã thêm ${newSlides.length} slide mới vào bài thuyết trình`;
       }
 
       setChatMessages((prev) => [
@@ -699,7 +993,8 @@ export default function App() {
           id: createId('msg'),
           role: 'assistant',
           text: data.reply || 'Đã thực hiện xong yêu cầu của bạn.',
-          appliedAction,
+          appliedAction:
+            appliedLabels.length > 0 ? appliedLabels.join(' · ') : undefined,
           timestamp: new Date().toISOString(),
         },
       ]);
@@ -844,18 +1139,31 @@ export default function App() {
       )}
 
       {errorBanner && (
-        <div className="bg-red-50 border-b border-red-200 px-4 py-2 flex items-center justify-between text-xs text-red-700 shrink-0">
-          <div className="flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 shrink-0" />
-            <span>{errorBanner}</span>
+        <div className="bg-red-50 border-b border-red-200 px-4 py-2 space-y-2 text-xs text-red-700 shrink-0">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{errorBanner}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setErrorBanner(null)}
+              className="p-1 hover:bg-red-100 rounded"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() => setErrorBanner(null)}
-            className="p-1 hover:bg-red-100 rounded"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
+          {(isApiKeyErrorMessage(errorBanner) || !getEffectiveGeminiApiKey()) && (
+            <div className="max-w-xl">
+              <TempApiKeyBox
+                compact
+                onSaved={() => {
+                  setErrorBanner(null);
+                  setAddSlideAIError(null);
+                }}
+              />
+            </div>
+          )}
         </div>
       )}
 
@@ -870,6 +1178,10 @@ export default function App() {
             setEditingElementId(null);
           }}
           onAddSlide={(layout) => handleAddSlide(layout)}
+          onOpenAddSlideAI={() => {
+            setAddSlideAIError(null);
+            setAddSlideAIOpen(true);
+          }}
           onDuplicateSlide={handleDuplicateSlide}
           onDeleteSlide={handleDeleteSlide}
           onMoveSlide={handleMoveSlide}
@@ -944,7 +1256,13 @@ export default function App() {
               onCommitElementHistory={handleCommitElementHistory}
               onTriggerPreviewAnim={triggerPreviewAnim}
               onOpenAIGenerator={() => setAiModalOpen(true)}
+              onOpenAddSlideAI={() => {
+                setAddSlideAIError(null);
+                setAddSlideAIOpen(true);
+              }}
               onTransformSlide={(action) => handleTransformSlide(activeSlide.id, action)}
+              aiModel={aiModel}
+              onChangeAiModel={setAiModel}
               chatMessages={chatMessages}
               onSendChatMessage={handleSendChatMessage}
               aiBusy={aiBusy}
@@ -957,8 +1275,28 @@ export default function App() {
       <AIGeneratorModal
         open={aiModalOpen}
         currentThemeId={activeDeck.themeId}
+        defaultModel={aiModel}
         onClose={() => setAiModalOpen(false)}
         onStartStreamGenerate={handleStartStreamGenerate}
+      />
+
+      <AddSlideAIModal
+        open={addSlideAIOpen}
+        deckTitle={activeDeck.title}
+        theme={theme}
+        hasConclusionSlide={
+          activeDeck.slides.length >= 2 &&
+          isConclusionSlide(activeDeck.slides[activeDeck.slides.length - 1])
+        }
+        activeSlideTitle={activeSlide.title}
+        model={aiModel}
+        onChangeModel={setAiModel}
+        busy={addSlideAIBusy}
+        error={addSlideAIError}
+        onClose={() => {
+          if (!addSlideAIBusy) setAddSlideAIOpen(false);
+        }}
+        onSubmit={handleAddSlideWithAI}
       />
 
       <DeckLibraryModal
