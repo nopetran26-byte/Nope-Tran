@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="nopeFavBg" x1="6" y1="6" x2="58" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2563EB" />
+      <stop offset="55%" stop-color="#1D4ED8" />
+      <stop offset="100%" stop-color="#312E81" />
+    </linearGradient>
+    <linearGradient id="nopeFavSpark" x1="20" y1="16" x2="44" y2="48" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#93C5FD" />
+      <stop offset="50%" stop-color="#FFFFFF" />
+      <stop offset="100%" stop-color="#C4B5FD" />
+    </linearGradient>
+  </defs>
+  <rect x="4" y="8" width="56" height="48" rx="14" fill="url(#nopeFavBg)" />
+  <path
+    d="M32 14C32.9 25.4 38.6 31.1 50 32C38.6 32.9 32.9 38.6 32 50C31.1 38.6 25.4 32.9 14 32C25.4 31.1 31.1 25.4 32 14Z"
+    fill="url(#nopeFavSpark)"
+  />
+</svg>

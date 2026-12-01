@@ -39,22 +39,28 @@ export const SlideRail: React.FC<SlideRailProps> = ({
   }, []);
 
   return (
-    <aside className="w-56 shrink-0 bg-white border-r border-slate-200 flex flex-col h-full">
-      <div className="p-3 border-b border-slate-100 flex items-center justify-between gap-2 relative" ref={pickerRef}>
-        <span className="text-xs font-semibold text-slate-500 tabular-nums">
+    <aside className="order-2 md:order-1 w-full md:w-56 h-[86px] md:h-full shrink-0 bg-white border-t md:border-t-0 md:border-r border-slate-200 flex flex-row md:flex-col relative z-20">
+      {/* Header / Add Slide button */}
+      <div
+        className="px-2.5 md:p-3 border-r md:border-r-0 md:border-b border-slate-100 flex flex-col md:flex-row items-center justify-center md:justify-between gap-1 md:gap-2 relative shrink-0"
+        ref={pickerRef}
+      >
+        <span className="text-[11px] md:text-xs font-semibold text-slate-500 tabular-nums whitespace-nowrap">
           {slides.length} slide
         </span>
         <button
           type="button"
           onClick={() => setPickerOpen((v) => !v)}
-          className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md transition-colors whitespace-nowrap shrink-0"
+          className="inline-flex items-center gap-1 px-2.5 py-1.5 md:py-1 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md transition-colors whitespace-nowrap shrink-0"
+          title="Thêm slide mới"
         >
           <Plus className="w-3.5 h-3.5" />
-          <span>Thêm slide</span>
+          <span className="hidden md:inline">Thêm slide</span>
+          <span className="md:hidden">Thêm</span>
         </button>
 
         {pickerOpen && (
-          <div className="absolute left-3 top-11 w-60 bg-white border border-slate-200 rounded-xl shadow-xl p-1.5 z-40">
+          <div className="absolute left-2 bottom-20 md:bottom-auto md:left-3 md:top-11 w-60 max-h-72 overflow-y-auto bg-white border border-slate-200 rounded-xl shadow-xl p-1.5 z-50">
             <div className="px-2.5 py-1.5 text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
               Chọn bố cục slide mới
             </div>
@@ -76,7 +82,33 @@ export const SlideRail: React.FC<SlideRailProps> = ({
         )}
       </div>
 
-      <div className="flex-1 overflow-y-auto p-3 space-y-3">
+      {/* Mobile horizontal thumbnail rail (<768px) */}
+      <div className="flex md:hidden flex-1 items-center gap-2.5 overflow-x-auto overflow-y-hidden px-3 py-2">
+        {slides.map((slide, index) => {
+          const isActive = slide.id === activeSlideId;
+          return (
+            <button
+              key={slide.id}
+              type="button"
+              onClick={() => onSelectSlide(slide.id)}
+              className={`relative rounded-lg overflow-hidden border transition-all shrink-0 ${
+                isActive
+                  ? 'border-blue-600 ring-2 ring-blue-600/20'
+                  : 'border-slate-200'
+              }`}
+              title={`${index + 1}. ${slide.title}`}
+            >
+              <SlideRenderer slide={slide} theme={theme} scale={0.1} />
+              <span className="absolute bottom-1 left-1 px-1 py-0.2 rounded bg-slate-900/75 text-[9px] font-mono tabular-nums text-white">
+                {index + 1}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Desktop vertical thumbnail rail (>=768px) */}
+      <div className="hidden md:block flex-1 overflow-y-auto p-3 space-y-3">
         {slides.map((slide, index) => {
           const isActive = slide.id === activeSlideId;
           return (

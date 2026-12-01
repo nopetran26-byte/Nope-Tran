@@ -30,16 +30,40 @@ export const LAYOUT_OPTIONS: {
   { id: 'blank', label: 'Slide trống', description: 'Tự do sắp xếp từ đầu' },
 ];
 
+function withDefaultMotion(slide: Slide): Slide {
+  return {
+    ...slide,
+    transition: slide.transition ?? 'slide',
+    elements: slide.elements.map((el, idx) => {
+      if (el.animation) return el;
+      const animation =
+        el.type === 'image'
+          ? 'float'
+          : el.type === 'card' || el.type === 'metric' || el.type === 'chart'
+          ? 'zoom-in'
+          : el.type === 'shape'
+          ? 'fade-in'
+          : 'slide-up';
+      return {
+        ...el,
+        animation,
+        animationDelay: Number((idx * 0.09).toFixed(2)),
+      };
+    }),
+  };
+}
+
 export function createSlideFromLayout(
   layout: SlideLayoutType,
   theme: SlideTheme,
   seedTitle?: string
 ): Slide {
   const slideId = createId('slide');
+  let result: Slide;
 
   switch (layout) {
     case 'cover':
-      return {
+      result = {
         id: slideId,
         title: seedTitle || 'Tiêu đề bài thuyết trình',
         layout: 'cover',
@@ -75,12 +99,12 @@ export function createSlideFromLayout(
             id: createId(),
             type: 'heading',
             x: 64,
-            y: 186,
-            w: 760,
-            h: 130,
+            y: 172,
+            w: 455,
+            h: 158,
             zIndex: 3,
             content: seedTitle || 'Định hình tương lai sản phẩm với trải nghiệm thông minh',
-            fontSize: 42,
+            fontSize: 38,
             fontWeight: 'bold',
             textAlign: 'left',
             color: theme.textPrimary,
@@ -89,13 +113,13 @@ export function createSlideFromLayout(
             id: createId(),
             type: 'text',
             x: 64,
-            y: 330,
-            w: 640,
-            h: 72,
+            y: 344,
+            w: 445,
+            h: 82,
             zIndex: 4,
             content:
-              'Tóm tắt tầm nhìn cốt lõi, cơ hội thị trường và lộ trình thực thi trong 12 tháng tới.',
-            fontSize: 18,
+              'Tóm tắt tầm nhìn cốt lõi, cơ hội thị trường và lộ trình thực thi bứt phá.',
+            fontSize: 17,
             fontWeight: 'normal',
             textAlign: 'left',
             color: theme.textSecondary,
@@ -104,21 +128,34 @@ export function createSlideFromLayout(
             id: createId(),
             type: 'text',
             x: 64,
-            y: 458,
+            y: 452,
             w: 420,
-            h: 30,
+            h: 28,
             zIndex: 5,
-            content: 'Trình bày bởi Đội ngũ Sáng tạo · NOPE Slides',
+            content: 'Trình bày bởi NOPE Slides Studio',
             fontSize: 13,
             fontWeight: 'medium',
             textAlign: 'left',
             color: theme.textSecondary,
           },
+          {
+            id: createId(),
+            type: 'image',
+            x: 544,
+            y: 64,
+            w: 356,
+            h: 412,
+            zIndex: 6,
+            content: seedTitle || 'Hình ảnh trang bìa hiện đại',
+            imageUrl: '/src/assets/images/slide_modern_architecture_1796041559826.jpg',
+            borderRadius: 14,
+          },
         ],
       };
+      break;
 
     case 'split':
-      return {
+      result = {
         id: slideId,
         title: seedTitle || 'Bối cảnh & Giải pháp',
         layout: 'split',
@@ -185,9 +222,10 @@ export function createSlideFromLayout(
           },
         ],
       };
+      break;
 
     case 'cards':
-      return {
+      result = {
         id: slideId,
         title: seedTitle || 'Ba trụ cột triển khai',
         layout: 'cards',
@@ -277,9 +315,10 @@ export function createSlideFromLayout(
           },
         ],
       };
+      break;
 
     case 'metrics':
-      return {
+      result = {
         id: slideId,
         title: seedTitle || 'Kết quả đo lường nổi bật',
         layout: 'metrics',
@@ -366,9 +405,10 @@ export function createSlideFromLayout(
           },
         ],
       };
+      break;
 
     case 'chart':
-      return {
+      result = {
         id: slideId,
         title: seedTitle || 'Biểu đồ tăng trưởng theo quý',
         layout: 'chart',
@@ -444,9 +484,10 @@ export function createSlideFromLayout(
           },
         ],
       };
+      break;
 
     case 'timeline':
-      return {
+      result = {
         id: slideId,
         title: seedTitle || 'Lộ trình triển khai 4 giai đoạn',
         layout: 'timeline',
@@ -562,9 +603,10 @@ export function createSlideFromLayout(
           },
         ],
       };
+      break;
 
     case 'comparison':
-      return {
+      result = {
         id: slideId,
         title: seedTitle || 'So sánh trước và sau tối ưu',
         layout: 'comparison',
@@ -636,9 +678,10 @@ export function createSlideFromLayout(
           },
         ],
       };
+      break;
 
     case 'bullets':
-      return {
+      result = {
         id: slideId,
         title: seedTitle || 'Nội dung chi tiết',
         layout: 'bullets',
@@ -694,9 +737,10 @@ export function createSlideFromLayout(
           },
         ],
       };
+      break;
 
     case 'quote':
-      return {
+      result = {
         id: slideId,
         title: seedTitle || 'Thông điệp trọng tâm',
         layout: 'quote',
@@ -746,10 +790,11 @@ export function createSlideFromLayout(
           },
         ],
       };
+      break;
 
     case 'blank':
     default:
-      return {
+      result = {
         id: slideId,
         title: seedTitle || 'Slide trống',
         layout: 'blank',
@@ -785,7 +830,10 @@ export function createSlideFromLayout(
           },
         ],
       };
+      break;
   }
+
+  return withDefaultMotion(result);
 }
 
 export function createElement(

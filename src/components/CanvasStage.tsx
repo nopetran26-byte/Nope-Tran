@@ -61,17 +61,21 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [fitScale, setFitScale] = useState(0.8);
   const [zoomMode, setZoomMode] = useState<'fit' | 0.65 | 0.85 | 1>('fit');
-  const [notesOpen, setNotesOpen] = useState(true);
+  const [notesOpen, setNotesOpen] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 768 : true
+  );
 
   useEffect(() => {
     const updateScale = () => {
       if (!containerRef.current) return;
       const { clientWidth, clientHeight } = containerRef.current;
-      const availW = Math.max(320, clientWidth - 72);
-      const availH = Math.max(240, clientHeight - 64);
+      const padX = clientWidth < 640 ? 20 : 72;
+      const padY = clientWidth < 640 ? 20 : 64;
+      const availW = Math.max(240, clientWidth - padX);
+      const availH = Math.max(160, clientHeight - padY);
       const scaleW = availW / CANVAS_WIDTH;
       const scaleH = availH / 540;
-      const next = Math.max(0.35, Math.min(1.05, Math.min(scaleW, scaleH)));
+      const next = Math.max(0.24, Math.min(1.05, Math.min(scaleW, scaleH)));
       setFitScale(Number(next.toFixed(3)));
     };
 
@@ -324,7 +328,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
       {/* Main 16:9 Canvas Workbench */}
       <div
         ref={containerRef}
-        className="flex-1 canvas-workbench-bg overflow-auto flex items-center justify-center p-6"
+        className="flex-1 canvas-workbench-bg overflow-auto flex items-center justify-center p-2.5 sm:p-6"
         onClick={() => {
           onSelectElement(null);
           onStopEditElement();

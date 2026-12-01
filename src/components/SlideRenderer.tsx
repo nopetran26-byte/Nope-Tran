@@ -104,7 +104,13 @@ function SlideImage({ el, theme }: { el: SlideElement; theme: SlideTheme }) {
       onError={() => setFailed(true)}
       draggable={false}
       className="w-full h-full object-cover select-none"
-      style={{ borderRadius: el.borderRadius ?? 12 }}
+      style={{
+        borderRadius: el.borderRadius ?? 12,
+        boxShadow: theme.isDark
+          ? '0 14px 36px -10px rgba(0, 0, 0, 0.5)'
+          : '0 12px 32px -10px rgba(15, 23, 42, 0.16)',
+        border: `1px solid ${theme.border}`,
+      }}
     />
   );
 }
@@ -113,6 +119,7 @@ function SlideChart({
   el,
   theme,
   isEditing,
+  shouldAnimate,
   onUpdateElement,
   onStopEditElement,
   onCommitElementHistory,
@@ -120,6 +127,7 @@ function SlideChart({
   el: SlideElement;
   theme: SlideTheme;
   isEditing: boolean;
+  shouldAnimate: boolean;
   onUpdateElement?: (id: string, patch: Partial<SlideElement>) => void;
   onStopEditElement?: () => void;
   onCommitElementHistory?: () => void;
@@ -137,6 +145,7 @@ function SlideChart({
   const accent = el.color || theme.accent;
   const chartW = 420;
   const chartH = 180;
+  const gradId = `chartGrad_${el.id}`;
 
   if (isEditing) {
     const serialized = data.map((d) => `${d.label}: ${d.value}`).join('\n');
@@ -187,6 +196,20 @@ function SlideChart({
     );
   }
 
+  const lineCoords = data.map((d, idx) => {
+    const px =
+      data.length === 1 ? chartW / 2 : 36 + (idx / (data.length - 1)) * (chartW - 72);
+    const py = chartH - 28 - (d.value / maxVal) * (chartH - 56);
+    return { px, py, ...d };
+  });
+
+  const areaPoints =
+    lineCoords.length > 1
+      ? `${lineCoords[0].px},${chartH - 26} ${lineCoords
+          .map((p) => `${p.px},${p.py}`)
+          .join(' ')} ${lineCoords[lineCoords.length - 1].px},${chartH - 26}`
+      : '';
+
   return (
     <div
       className="w-full h-full p-5 border flex flex-col justify-between overflow-hidden"
@@ -194,6 +217,9 @@ function SlideChart({
         backgroundColor: el.bgColor || theme.surface,
         borderColor: el.borderColor || theme.border,
         borderRadius: el.borderRadius ?? 12,
+        boxShadow: theme.isDark
+          ? '0 10px 30px -12px rgba(0, 0, 0, 0.45)'
+          : '0 8px 24px -10px rgba(15, 23, 42, 0.08)',
       }}
     >
       <div className="flex items-center justify-between gap-2 mb-2">
@@ -216,6 +242,12 @@ function SlideChart({
       <div className="flex-1 min-h-0 flex items-end">
         {el.chartType === 'line' ? (
           <svg viewBox={`0 0 ${chartW} ${chartH}`} className="w-full h-full overflow-visible">
+            <defs>
+              <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor={accent} stopOpacity={0.28} />
+                <stop offset="100%" stopColor={accent} stopOpacity={0.02} />
+              </linearGradient>
+            </defs>
             {[0.25, 0.5, 0.75, 1].map((t) => {
               const y = chartH - 28 - t * (chartH - 52);
               return (
@@ -231,60 +263,52 @@ function SlideChart({
                 />
               );
             })}
+            {areaPoints && <polygon points={areaPoints} fill={`url(#${gradId})`} />}
             <polyline
               fill="none"
               stroke={accent}
               strokeWidth={3}
               strokeLinecap="round"
               strokeLinejoin="round"
-              points={data
-                .map((d, idx) => {
-                  const px =
-                    data.length === 1
-                      ? chartW / 2
-                      : 36 + (idx / (data.length - 1)) * (chartW - 72);
-                  const py = chartH - 28 - (d.value / maxVal) * (chartH - 56);
-                  return `${px},${py}`;
-                })
-                .join(' ')}
+              points={lineCoords.map((p) => `${p.px},${p.py}`).join(' ')}
             />
-            {data.map((d, idx) => {
-              const px =
-                data.length === 1
-                  ? chartW / 2
-                  : 36 + (idx / (data.length - 1)) * (chartW - 72);
-              const py = chartH - 28 - (d.value / maxVal) * (chartH - 56);
-              return (
-                <g key={idx}>
-                  <circle cx={px} cy={py} r={5} fill={accent} />
-                  <text
-                    x={px}
-                    y={py - 10}
-                    textAnchor="middle"
-                    fontSize={11}
-                    fontWeight="600"
-                    fill={theme.textPrimary}
-                    style={{ fontFamily: 'var(--font-mono)' }}
-                  >
-                    {d.value}
-                  </text>
-                  <text
-                    x={px}
-                    y={chartH - 6}
-                    textAnchor="middle"
-                    fontSize={11}
-                    fill={theme.textSecondary}
-                  >
-                    {d.label}
-                  </text>
-                </g>
-              );
-            })}
+            {lineCoords.map((p, idx) => (
+              <g key={idx}>
+                <circle
+                  cx={p.px}
+                  cy={p.py}
+                  r={5.5}
+                  fill={theme.surface}
+                  stroke={accent}
+                  strokeWidth={3}
+                />
+                <text
+                  x={p.px}
+                  y={p.py - 11}
+                  textAnchor="middle"
+                  fontSize={11}
+                  fontWeight="600"
+                  fill={theme.textPrimary}
+                  style={{ fontFamily: 'var(--font-mono)' }}
+                >
+                  {p.value}
+                </text>
+                <text
+                  x={p.px}
+                  y={chartH - 6}
+                  textAnchor="middle"
+                  fontSize={11}
+                  fill={theme.textSecondary}
+                >
+                  {p.label}
+                </text>
+              </g>
+            ))}
           </svg>
         ) : (
           <div className="w-full h-full flex items-end justify-around gap-3 pt-4 pb-1">
             {data.map((d, idx) => {
-              const pct = Math.max(8, Math.round((d.value / maxVal) * 100));
+              const pct = Math.max(10, Math.round((d.value / maxVal) * 100));
               return (
                 <div
                   key={idx}
@@ -298,11 +322,19 @@ function SlideChart({
                     {el.chartUnit ? ` ${el.chartUnit}` : ''}
                   </span>
                   <div className="w-full max-w-[54px] flex-1 flex items-end">
-                    <div
-                      className="w-full rounded-t-md transition-all"
+                    <motion.div
+                      initial={shouldAnimate ? { scaleY: 0 } : false}
+                      animate={{ scaleY: 1 }}
+                      transition={{
+                        duration: 0.55,
+                        delay: (el.animationDelay ?? 0) + idx * 0.08,
+                        ease: [0.16, 1, 0.3, 1],
+                      }}
+                      className="w-full rounded-t-md"
                       style={{
                         height: `${pct}%`,
-                        backgroundColor: accent,
+                        transformOrigin: 'bottom',
+                        background: `linear-gradient(180deg, ${accent} 0%, ${accent}CC 100%)`,
                       }}
                     />
                   </div>
@@ -450,6 +482,9 @@ export const SlideRenderer: React.FC<SlideRendererProps> = ({
             transform: `scale(${scale})`,
             transformOrigin: 'top left',
             backgroundColor: bg,
+            backgroundImage: theme.isDark
+              ? `radial-gradient(circle at 88% 12%, ${theme.accent}1E 0%, transparent 46%), radial-gradient(circle at 12% 92%, ${theme.accent}12 0%, transparent 42%)`
+              : `radial-gradient(circle at 88% 12%, ${theme.accent}12 0%, transparent 46%), radial-gradient(circle at 12% 92%, ${theme.accent}0A 0%, transparent 42%)`,
             fontFamily: theme.bodyFont,
             color: theme.textPrimary,
             position: 'relative',
@@ -524,6 +559,7 @@ export const SlideRenderer: React.FC<SlideRendererProps> = ({
                       el={el}
                       theme={theme}
                       isEditing={isEditing}
+                      shouldAnimate={shouldAnimate}
                       onUpdateElement={onUpdateElement}
                       onStopEditElement={onStopEditElement}
                       onCommitElementHistory={onCommitElementHistory}
@@ -608,7 +644,7 @@ export const SlideRenderer: React.FC<SlideRendererProps> = ({
                         {(el.items || []).filter(Boolean).map((item, idx) => (
                           <li key={idx} className="flex items-start gap-3">
                             <span
-                              className="mt-2 w-1.5 h-1.5 rounded-full shrink-0"
+                              className="mt-2 w-2 h-2 rounded-[2px] rotate-45 shrink-0"
                               style={{ backgroundColor: theme.accent }}
                             />
                             <span>{item}</span>
@@ -624,6 +660,9 @@ export const SlideRenderer: React.FC<SlideRendererProps> = ({
                         backgroundColor: el.bgColor || theme.surface,
                         borderColor: el.borderColor || theme.border,
                         borderRadius: el.borderRadius ?? 12,
+                        boxShadow: theme.isDark
+                          ? '0 10px 30px -12px rgba(0, 0, 0, 0.45)'
+                          : '0 8px 24px -10px rgba(15, 23, 42, 0.08)',
                       }}
                     >
                       {isEditing ? (
@@ -667,9 +706,13 @@ export const SlideRenderer: React.FC<SlideRendererProps> = ({
                       ) : (
                         <>
                           <div>
+                            <div
+                              className="h-[3px] w-8 rounded-full mb-3"
+                              style={{ backgroundColor: theme.accent }}
+                            />
                             {el.badge && (
                               <div
-                                className="text-xs font-semibold tracking-wider uppercase mb-2.5 tabular-nums"
+                                className="text-xs font-semibold tracking-wider uppercase mb-2 tabular-nums"
                                 style={{ color: theme.accent }}
                               >
                                 {el.badge}

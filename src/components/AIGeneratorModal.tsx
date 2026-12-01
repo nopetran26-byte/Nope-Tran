@@ -19,6 +19,7 @@ export interface StreamGenerateRequest {
   slideCount: number;
   tone: string;
   audience: string;
+  motionStyle: 'dynamic' | 'subtle' | 'static';
   themeId: string;
   outline?: AIOutlineItem[];
   suggestedTitle?: string;
@@ -57,6 +58,7 @@ export const AIGeneratorModal: React.FC<AIGeneratorModalProps> = ({
   const [slideCount, setSlideCount] = useState(6);
   const [tone, setTone] = useState('Chuyên nghiệp & Thuyết phục');
   const [audience, setAudience] = useState('Ban lãnh đạo & Đối tác');
+  const [motionStyle, setMotionStyle] = useState<'dynamic' | 'subtle' | 'static'>('dynamic');
   const [themeId, setThemeId] = useState(currentThemeId);
   const [deckTitle, setDeckTitle] = useState('');
   const [outline, setOutline] = useState<AIOutlineItem[]>([]);
@@ -97,6 +99,7 @@ export const AIGeneratorModal: React.FC<AIGeneratorModalProps> = ({
       slideCount,
       tone,
       audience,
+      motionStyle,
       themeId,
     });
     setStep('prompt');
@@ -110,6 +113,7 @@ export const AIGeneratorModal: React.FC<AIGeneratorModalProps> = ({
       slideCount: outline.length,
       tone,
       audience,
+      motionStyle,
       themeId,
       outline,
       suggestedTitle: deckTitle,
@@ -241,9 +245,50 @@ export const AIGeneratorModal: React.FC<AIGeneratorModalProps> = ({
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-2">
-                Chọn chủ đề màu sắc
+                Hiệu ứng chuyển động slide
               </label>
               <div className="grid grid-cols-3 gap-2">
+                {(
+                  [
+                    {
+                      id: 'dynamic',
+                      label: 'Sinh động',
+                      desc: 'Ảnh nổi & thẻ xuất hiện theo nhịp',
+                    },
+                    {
+                      id: 'subtle',
+                      label: 'Tinh tế',
+                      desc: 'Hiện dần mượt mà chuyên nghiệp',
+                    },
+                    {
+                      id: 'static',
+                      label: 'Tối giản',
+                      desc: 'Không dùng hiệu ứng chuyển động',
+                    },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setMotionStyle(opt.id)}
+                    className={`px-3 py-2 rounded-lg border text-left transition-all ${
+                      motionStyle === opt.id
+                        ? 'border-blue-600 ring-2 ring-blue-600/15 bg-blue-50/40'
+                        : 'border-slate-200 hover:border-slate-300'
+                    }`}
+                  >
+                    <div className="text-xs font-semibold text-slate-900">{opt.label}</div>
+                    <div className="text-[11px] text-slate-500 truncate">{opt.desc}</div>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-2">
+                Chọn chủ đề màu sắc
+              </label>
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
                 {SLIDE_THEMES.map((t) => (
                   <button
                     key={t.id}

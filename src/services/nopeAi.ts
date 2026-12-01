@@ -263,7 +263,11 @@ export function applyAnimationPresetToSlide(
   };
 }
 
-function compileAISlideToCanvas(spec: AISlideSpec, theme: SlideTheme): Slide {
+function compileAISlideToCanvas(
+  spec: AISlideSpec,
+  theme: SlideTheme,
+  motionStyle: 'dynamic' | 'subtle' | 'static' = 'dynamic'
+): Slide {
   const slideId = createId('slide');
   const elements: SlideElement[] = [];
   const layout = normalizeLayout(spec.layout);
@@ -847,26 +851,35 @@ function compileAISlideToCanvas(spec: AISlideSpec, theme: SlideTheme): Slide {
 
   const shouldAnimate =
     Boolean(spec.animated) ||
-    (spec.elementAnimation !== undefined && spec.elementAnimation !== 'none');
+    (spec.elementAnimation !== undefined && spec.elementAnimation !== 'none') ||
+    motionStyle !== 'static';
 
   const compiledElements: SlideElement[] = shouldAnimate
     ? elements.map((el, idx) => {
         const isVisual = el.type === 'image' || el.type === 'shape';
         const isDataCard = el.type === 'card' || el.type === 'metric' || el.type === 'chart';
-        const anim: ElementAnimationType = isVisual
-          ? spec.elementAnimation === 'zoom-in' || spec.elementAnimation === 'slide-left'
+
+        let anim: ElementAnimationType;
+        if (motionStyle === 'subtle' && !spec.animated) {
+          anim = el.type === 'shape' ? 'fade-in' : 'slide-up';
+        } else {
+          anim = isVisual
+            ? spec.elementAnimation === 'zoom-in' || spec.elementAnimation === 'slide-left'
+              ? spec.elementAnimation
+              : el.type === 'shape'
+              ? 'fade-in'
+              : 'float'
+            : isDataCard
+            ? 'zoom-in'
+            : spec.elementAnimation && spec.elementAnimation !== 'float'
             ? spec.elementAnimation
-            : 'float'
-          : isDataCard
-          ? 'zoom-in'
-          : spec.elementAnimation && spec.elementAnimation !== 'float'
-          ? spec.elementAnimation
-          : 'slide-up';
+            : 'slide-up';
+        }
 
         return {
           ...el,
           animation: anim,
-          animationDelay: Number((idx * 0.1).toFixed(2)),
+          animationDelay: Number((idx * 0.09).toFixed(2)),
         };
       })
     : elements;
@@ -875,7 +888,15 @@ function compileAISlideToCanvas(spec: AISlideSpec, theme: SlideTheme): Slide {
     id: slideId,
     title: spec.title,
     layout,
-    transition: spec.transition || (shouldAnimate ? 'slide' : 'fade'),
+    transition:
+      spec.transition ||
+      (motionStyle === 'static' && !spec.animated
+        ? 'none'
+        : layout === 'cover'
+        ? 'zoom'
+        : motionStyle === 'subtle'
+        ? 'fade'
+        : 'slide'),
     speakerNotes: spec.speakerNotes || '',
     elements: compiledElements,
   };
@@ -1116,12 +1137,14 @@ ${guidance}
 
 ${CREATIVE_COVER_RULE}
 
-Hãy lập dàn ý logic, mới mẻ:
-- Slide 1 (layout "cover"): Tên chủ đề sáng tạo hoàn toàn mới (không chép lại câu lệnh người dùng), kèm subtitle hấp dẫn.
-- Các slide sau đa dạng hóa giữa: split, cards, metrics, chart, timeline, comparison, bullets, quote để phù hợp nhất với nội dung và đối tượng nghe.`,
+Hãy lập dàn ý theo mạch kể chuyện cuốn hút (Hook mở màn -> Bối cảnh/Phân tích -> Số liệu/Biểu đồ -> Giải pháp/So sánh -> Lộ trình triển khai -> Thông điệp kết):
+- Slide 1 (layout "cover"): Slide bìa với tên chủ đề sáng tạo hoàn toàn mới (không chép lại câu lệnh người dùng), kèm subtitle hấp dẫn.
+- QUY TẮC XEN KẼ BỐ CỤC BẮT BUỘC: Tuyệt đối KHÔNG lặp lại một kiểu văn bản ("bullets") nhiều lần và KHÔNG dùng 2 slide liên tiếp có cùng layout.
+- Hãy chủ động xen kẽ đa dạng các bố cục trực quan: "cards" (slide chia 3 cột nội dung), "metrics" (slide số liệu nổi bật), "timeline" (slide lộ trình 4 giai đoạn), "chart" (biểu đồ cột/đường), "comparison" (so sánh 2 cột), "split" (ảnh kết hợp ý chính) và "quote".
+- Với bộ từ 5 slide trở lên, BẮT BUỘC có ít nhất 1 slide "cards" (3 cột), 1 slide "metrics" hoặc "chart", và 1 slide "timeline".`,
       config: {
         systemInstruction:
-          'Bạn là NOPE AI với trí tuệ sư phạm và biên tập sâu sắc như Gemini. Bạn luôn thấu hiểu đúng đối tượng nghe (đặc biệt trong môi trường học đường) và đặt tiêu đề sáng tạo, không bao giờ lặp lại thô câu lệnh của người dùng.',
+          'Bạn là NOPE AI của NOPE Slides — chuyên gia biên tập thuyết trình và sư phạm đỉnh cao. Bạn luôn xây dựng mạch truyện thuyết phục, xen kẽ đa dạng bố cục trực quan (bìa, 3 cột, số liệu nổi bật, lộ trình, biểu đồ), thấu hiểu đúng đối tượng nghe và đặt tiêu đề sáng tạo mới mẻ.',
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,
@@ -1172,6 +1195,7 @@ export async function streamDeckWithAI(params: {
   slideCount?: number;
   tone?: string;
   audience?: string;
+  motionStyle?: 'dynamic' | 'subtle' | 'static';
   outline?: AIOutlineItem[];
   theme: SlideTheme;
   onTitle?: (deckTitle: string) => void;
@@ -1182,6 +1206,7 @@ export async function streamDeckWithAI(params: {
     slideCount = 6,
     tone = 'Chuyên nghiệp',
     audience = 'Đội ngũ và đối tác',
+    motionStyle = 'dynamic',
     outline,
     theme,
     onTitle,
@@ -1217,15 +1242,20 @@ ${guidance}
 
 ${CREATIVE_COVER_RULE}
 
-Quy tắc bố cục & nội dung của NOPE AI:
-- Slide đầu tiên dùng layout "cover" với tiêu đề sáng tạo mới mẻ (tuyệt đối không copy nguyên câu lệnh người dùng), kicker tự nhiên đúng bối cảnh, và subtitle khơi gợi hứng thú.
-- Đa dạng hóa bố cục thông minh: kết hợp "cards", "metrics" (chỉ dùng cho số liệu thực chất phù hợp bối cảnh, vd trong học đường có thể là năm lịch sử, thống kê khoa học, tỷ lệ thực tế), "chart", "timeline", "comparison", "split", "bullets", và "quote".
-- Nếu người dùng có yêu cầu về ảnh động, chuyển động, hoạt ảnh hoặc hiệu ứng sinh động: hãy đặt animated = true, transition = "slide" hoặc "zoom", và elementAnimation = "float" hoặc "zoom-in".
-- Nội dung mỗi thẻ/ý phải súc tích, giàu giá trị thực tế cho đúng đối tượng nghe (mỗi thẻ ~18 từ, mỗi bullet ~15 từ).
+Quy tắc thiết kế & kể chuyện của NOPE AI:
+- Slide đầu tiên dùng layout "cover" (slide bìa) với tiêu đề sáng tạo mới mẻ (tuyệt đối không copy nguyên câu lệnh người dùng), kicker tự nhiên đúng bối cảnh, và subtitle khơi gợi hứng thú.
+- TỰ ĐỘNG XEN KẼ ĐA DẠNG BỐ CỤC (BẮT BUỘC): Tuyệt đối KHÔNG lặp lại kiểu văn bản thuần ("bullets") liên tiếp và KHÔNG để 2 slide liền kề trùng layout. Hãy luân phiên thông minh giữa:
+  + "cards": slide chia 3 cột thẻ nội dung cân đối (điền đủ 3 phần tử trong mảng cards).
+  + "metrics": slide số liệu nổi bật (điền đủ 3 chỉ số trong mảng metrics phù hợp ngữ cảnh).
+  + "timeline": slide lộ trình 4 giai đoạn rõ ràng (điền đủ 4 bước trong timelineSteps).
+  + "chart": slide biểu đồ dữ liệu trực quan kèm thẻ nhận định (điền đủ chartData 4-5 điểm).
+  + "comparison" hoặc "split" hoặc "quote" để tạo nhịp điệu thị giác phong phú.
+- Phong cách chuyển động mặc định: ${motionStyle}. Nếu là "dynamic" hoặc người dùng yêu cầu ảnh động/chuyển động, hãy bật animated = true, transition = "slide" hoặc "zoom", và elementAnimation = "float" hoặc "zoom-in".
+- Nội dung mỗi thẻ/ý súc tích, giàu giá trị thực tế, dễ nhớ (mỗi thẻ ~18 từ, mỗi bullet ~15 từ).
 - Sử dụng đúng ngôn ngữ của yêu cầu (tiếng Việt nếu đầu vào tiếng Việt).`,
       config: {
         systemInstruction:
-          'Bạn là NOPE AI với trí tuệ phân tích, sư phạm và sáng tạo nội dung đỉnh cao. Luôn viết nội dung chuẩn xác cho từng đối tượng nghe (từ học sinh, sinh viên đến doanh nghiệp) và đặt tiêu đề trang bìa thật hay, mới mẻ, không bao giờ sao chép nguyên văn câu lệnh của người dùng.',
+          'Bạn là NOPE AI của NOPE Slides với trí tuệ phân tích, sư phạm và tư duy thiết kế hình ảnh đỉnh cao. Luôn tự động xen kẽ đa dạng bố cục (slide bìa, slide chia 3 cột, slide số liệu nổi bật, slide lộ trình, biểu đồ), tuyệt đối không lặp một kiểu văn bản đơn điệu, và đặt tiêu đề trang bìa thật mới mẻ.',
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,
@@ -1254,7 +1284,7 @@ Quy tắc bố cục & nội dung của NOPE AI:
         sentTitle = true;
       }
       for (const spec of newSlides) {
-        const compiled = compileAISlideToCanvas(spec, theme);
+        const compiled = compileAISlideToCanvas(spec, theme, motionStyle);
         onSlide(compiled, emittedCount);
         emittedCount++;
       }
@@ -1269,7 +1299,7 @@ Quy tắc bố cục & nội dung của NOPE AI:
         onTitle?.(parsed.deckTitle);
       }
       for (const spec of parsed.slides || []) {
-        const compiled = compileAISlideToCanvas(spec, theme);
+        const compiled = compileAISlideToCanvas(spec, theme, motionStyle);
         onSlide(compiled, emittedCount);
         emittedCount++;
       }
@@ -1306,6 +1336,7 @@ export async function transformSlideWithAI(params: {
       'to-metrics': 'Chuyển đổi hoặc trích xuất thông tin slide hiện tại sang bố cục 3 chỉ số định lượng ("metrics") ấn tượng.',
       'to-chart': 'Biến đổi nội dung slide thành bố cục biểu đồ ("chart") có số liệu minh họa trực quan và nhận định bên cạnh.',
       'to-timeline': 'Chuyển đổi nội dung slide thành lộ trình 4 giai đoạn ("timeline") rõ ràng.',
+      'to-comparison': 'Chuyển đổi nội dung slide thành bố cục so sánh đối chiếu 2 phương án ("comparison") cân đối và thuyết phục.',
       'speaker-notes': 'Giữ nguyên nội dung slide, tập trung viết lại phần speakerNotes thành lời thuyết trình tự nhiên, cuốn hút trong 3 câu.',
       polish: 'Trau chuốt lại câu từ cho chuyên nghiệp, trang trọng và mang tính thuyết phục cao hơn.',
       custom: customPrompt || 'Cải thiện bố cục và nội dung slide cho rõ ràng hơn.',
@@ -1426,7 +1457,12 @@ export async function copilotWithAI(params: {
   theme: SlideTheme;
 }): Promise<{
   reply: string;
-  operation: 'none' | 'animate_current_slide' | 'update_current_slide' | 'add_slides';
+  operation:
+    | 'none'
+    | 'animate_current_slide'
+    | 'animate_all_slides'
+    | 'update_current_slide'
+    | 'add_slides';
   animationPreset?: AnimationPreset;
   slides: Slide[];
 }> {
@@ -1457,13 +1493,14 @@ ${currentSummary}
 Tin nhắn từ người dùng: "${message.trim()}"
 
 Hướng dẫn xử lý (CHỌN CHÍNH XÁC 1 OPERATION):
-- Nếu người dùng muốn thêm hiệu ứng động / ảnh động / chuyển động trực tiếp lên slide hiện tại (ví dụ: "tạo slide ảnh động", "thêm hiệu ứng chuyển động", "làm ảnh động cho slide này") mà không yêu cầu đổi nội dung: đặt operation = "animate_current_slide" và điền "animationPreset" (slideTransition: "slide" | "zoom" | "fade", textAnimation: "slide-up" | "fade-in" | "slide-left", visualAnimation: "float" | "zoom-in").
+- Nếu người dùng muốn thêm hiệu ứng động / ảnh động / chuyển động cho TOÀN BỘ bài thuyết trình ("tạo hiệu ứng cho cả bài", "làm ảnh động toàn bộ slide"): đặt operation = "animate_all_slides" và điền "animationPreset".
+- Nếu người dùng muốn thêm hiệu ứng động / ảnh động / chuyển động trực tiếp lên slide hiện tại ("tạo slide ảnh động", "thêm hiệu ứng chuyển động", "làm ảnh động cho slide này") mà không yêu cầu đổi nội dung: đặt operation = "animate_current_slide" và điền "animationPreset" (slideTransition: "slide" | "zoom" | "fade", textAnimation: "slide-up" | "fade-in" | "slide-left", visualAnimation: "float" | "zoom-in").
 - Nếu người dùng muốn tạo/viết lại hoàn toàn nội dung slide hiện tại (hoặc tạo slide ảnh động mới thay thế slide hiện tại với hình ảnh/bố cục mới): đặt operation = "update_current_slide", trả về "slides" gồm đúng 1 slide (nhớ bật animated = true, transition = "slide"/"zoom", elementAnimation = "float"/"zoom-in" nếu có yếu tố động).
 - Nếu người dùng muốn thêm slide mới (slide ảnh động mới, biểu đồ chart, lộ trình timeline, so sánh comparison, thẻ cards...): đặt operation = "add_slides" và trả về "slides" gồm 1-3 slide mới cần chèn ngay sau slide hiện tại (bật animated = true nếu người dùng muốn slide động).
 - Nếu người dùng chỉ hỏi tư vấn / nhận xét / gợi ý: đặt operation = "none" và trả lời hữu ích trong "reply".`,
       config: {
         systemInstruction:
-          'Bạn là NOPE AI, trợ lý thiết kế slide thông minh có khả năng can thiệp trực tiếp vào canvas (sửa nội dung, thêm slide, và gắn hiệu ứng chuyển động/ảnh động). Luôn hành động trực tiếp khi người dùng yêu cầu chỉnh sửa hoặc tạo hiệu ứng, trả lời thân thiện bằng tiếng Việt.',
+          'Bạn là NOPE AI, trợ lý thiết kế slide thông minh có khả năng can thiệp trực tiếp vào canvas (sửa nội dung, thêm slide, và gắn hiệu ứng chuyển động/ảnh động cho 1 hoặc toàn bộ slide). Luôn hành động trực tiếp khi người dùng yêu cầu chỉnh sửa hoặc tạo hiệu ứng, trả lời thân thiện bằng tiếng Việt.',
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,
@@ -1475,7 +1512,7 @@ Hướng dẫn xử lý (CHỌN CHÍNH XÁC 1 OPERATION):
             operation: {
               type: Type.STRING,
               description:
-                'Một trong các giá trị: none, animate_current_slide, update_current_slide, add_slides',
+                'Một trong các giá trị: none, animate_current_slide, animate_all_slides, update_current_slide, add_slides',
             },
             animationPreset: {
               type: Type.OBJECT,
@@ -1484,7 +1521,8 @@ Hướng dẫn xử lý (CHỌN CHÍNH XÁC 1 OPERATION):
                 textAnimation: { type: Type.STRING },
                 visualAnimation: { type: Type.STRING },
               },
-              description: 'Cấu hình hiệu ứng động khi operation = animate_current_slide.',
+              description:
+                'Cấu hình hiệu ứng động khi operation = animate_current_slide hoặc animate_all_slides.',
             },
             slides: {
               type: Type.ARRAY,
@@ -1500,7 +1538,12 @@ Hướng dẫn xử lý (CHỌN CHÍNH XÁC 1 OPERATION):
 
     const parsed = JSON.parse(response.text || '{}') as {
       reply?: string;
-      operation?: 'none' | 'animate_current_slide' | 'update_current_slide' | 'add_slides';
+      operation?:
+        | 'none'
+        | 'animate_current_slide'
+        | 'animate_all_slides'
+        | 'update_current_slide'
+        | 'add_slides';
       animationPreset?: AnimationPreset;
       slides?: AISlideSpec[];
     };

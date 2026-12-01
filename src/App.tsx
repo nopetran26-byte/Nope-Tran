@@ -1,16 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AlertCircle, Loader2, X } from 'lucide-react';
 import { STARTER_DECKS } from './data/starterDecks';
+import { cloneDeckFromTemplate, DeckTemplate } from './data/templateDecks';
 import { getThemeById } from './data/themes';
 import {
   AIChatMessage,
   Deck,
-  ElementAnimationType,
   Slide,
   SlideElement,
   SlideElementType,
   SlideLayoutType,
-  SlideTransitionType,
 } from './types/presentation';
 import {
   createElement,
@@ -33,16 +32,37 @@ import { RightPanel } from './components/RightPanel';
 import { AIGeneratorModal, StreamGenerateRequest } from './components/AIGeneratorModal';
 import { DeckLibraryModal } from './components/DeckLibraryModal';
 import { PresentMode } from './components/PresentMode';
+import { BrandIntroOverlay } from './components/BrandIntroOverlay';
 
-const STORAGE_DECKS_KEY = 'nope_slides_decks_v1';
+const STORAGE_DECKS_KEY = 'nope_slides_decks_v3';
+const LEGACY_STORAGE_KEYS = ['nope_slides_decks_v2', 'nope_slides_decks_v1'];
 const STORAGE_ACTIVE_ID_KEY = 'nope_slides_active_id_v1';
+const STORAGE_ACTIVE_SLIDE_ID_KEY = 'nope_slides_active_slide_id_v1';
+const LEGACY_STARTER_IDS = new Set([
+  'deck_nope_intro',
+  'deck_edu_climate',
+  'deck_hardware_launch',
+]);
 
 function loadInitialDecks(): Deck[] {
   try {
-    const raw = localStorage.getItem(STORAGE_DECKS_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as Deck[];
+    const rawV3 = localStorage.getItem(STORAGE_DECKS_KEY);
+    if (rawV3) {
+      const parsed = JSON.parse(rawV3) as Deck[];
       if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+
+    for (const legacyKey of LEGACY_STORAGE_KEYS) {
+      const rawLegacy = localStorage.getItem(legacyKey);
+      if (rawLegacy) {
+        const parsedLegacy = JSON.parse(rawLegacy) as Deck[];
+        if (Array.isArray(parsedLegacy) && parsedLegacy.length > 0) {
+          const customDecks = parsedLegacy.filter((d) => !LEGACY_STARTER_IDS.has(d.id));
+          if (customDecks.length > 0) {
+            return [...customDecks, ...STARTER_DECKS];
+          }
+        }
+      }
     }
   } catch {
     // ignore storage errors
@@ -65,14 +85,25 @@ export default function App() {
   const activeDeck = decks.find((d) => d.id === activeDeckId) || decks[0];
   const theme = getThemeById(activeDeck.themeId);
 
-  const [activeSlideId, setActiveSlideId] = useState<string>(
-    () => activeDeck.slides[0]?.id || ''
-  );
+  const [activeSlideId, setActiveSlideId] = useState<string>(() => {
+    try {
+      const savedSlide = localStorage.getItem(STORAGE_ACTIVE_SLIDE_ID_KEY);
+      if (savedSlide && activeDeck.slides.some((s) => s.id === savedSlide)) {
+        return savedSlide;
+      }
+    } catch {
+      // ignore
+    }
+    return activeDeck.slides[0]?.id || '';
+  });
   const [selectedElementId, setSelectedElementId] = useState<string | null>(null);
   const [editingElementId, setEditingElementId] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<'canvas' | 'flow'>('canvas');
-  const [rightPanelOpen, setRightPanelOpen] = useState(true);
+  const [rightPanelOpen, setRightPanelOpen] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 768 : true
+  );
 
+  const [showBrandIntro, setShowBrandIntro] = useState(true);
   const [aiModalOpen, setAiModalOpen] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [presenting, setPresenting] = useState(false);
@@ -116,10 +147,13 @@ export default function App() {
     try {
       localStorage.setItem(STORAGE_DECKS_KEY, JSON.stringify(decks));
       localStorage.setItem(STORAGE_ACTIVE_ID_KEY, activeDeck.id);
+      if (activeSlideId) {
+        localStorage.setItem(STORAGE_ACTIVE_SLIDE_ID_KEY, activeSlideId);
+      }
     } catch {
       // ignore quota error
     }
-  }, [decks, activeDeck.id]);
+  }, [decks, activeDeck.id, activeSlideId]);
 
   const activeSlide =
     activeDeck.slides.find((s) => s.id === activeSlideId) || activeDeck.slides[0];
@@ -366,30 +400,44 @@ export default function App() {
     const newTheme = getThemeById(newThemeId);
     replaceActiveDeck((deck) => ({
       ...deck,
-      themeId: newThemeId,
+      themeId: newTheme.id,
       slides: deck.slides.map((slide) => ({
         ...slide,
         backgroundColor: undefined,
         elements: slide.elements.map((el) => {
-          let nextColor = el.color;
-          let nextBg = el.bgColor;
-          let nextBorder = el.borderColor;
+          if (el.type === 'shape') {
+            return {
+              ...el,
+              bgColor:
+                el.bgColor === oldTheme.border ? newTheme.border : newTheme.accent,
+            };
+          }
+          if (el.type === 'card') {
+            const isHighlighted = el.borderColor === oldTheme.accent;
+            return {
+              ...el,
+              color:
+                el.color === oldTheme.accent ? newTheme.accent : newTheme.textPrimary,
+              bgColor: newTheme.surface,
+              borderColor: isHighlighted ? newTheme.accent : newTheme.border,
+            };
+          }
+          if (el.type === 'metric' || el.type === 'chart') {
+            return {
+              ...el,
+              color: newTheme.accent,
+              bgColor: newTheme.surface,
+              borderColor: newTheme.border,
+            };
+          }
 
-          if (el.color === oldTheme.textPrimary) nextColor = newTheme.textPrimary;
+          let nextColor = newTheme.textPrimary;
+          if (el.color === oldTheme.accent) nextColor = newTheme.accent;
           else if (el.color === oldTheme.textSecondary) nextColor = newTheme.textSecondary;
-          else if (el.color === oldTheme.accent) nextColor = newTheme.accent;
-
-          if (el.bgColor === oldTheme.surface) nextBg = newTheme.surface;
-          else if (el.bgColor === oldTheme.accent) nextBg = newTheme.accent;
-
-          if (el.borderColor === oldTheme.border) nextBorder = newTheme.border;
-          else if (el.borderColor === oldTheme.accent) nextBorder = newTheme.accent;
 
           return {
             ...el,
             color: nextColor,
-            bgColor: nextBg,
-            borderColor: nextBorder,
           };
         }),
       })),
@@ -443,6 +491,7 @@ export default function App() {
         slideCount: req.slideCount,
         tone: req.tone,
         audience: req.audience,
+        motionStyle: req.motionStyle,
         outline: req.outline,
         theme: chosenTheme,
         onTitle: (deckTitle) => {
@@ -502,6 +551,32 @@ export default function App() {
   const handleTransformSlide = async (slideId: string, action: string) => {
     const targetSlide = activeDeck.slides.find((s) => s.id === slideId);
     if (!targetSlide || aiBusy) return;
+
+    if (action === 'animate-all') {
+      replaceActiveDeck((deck) => ({
+        ...deck,
+        slides: deck.slides.map((s) =>
+          applyAnimationPresetToSlide(s, {
+            slideTransition: s.layout === 'cover' ? 'zoom' : 'slide',
+            textAnimation: 'slide-up',
+            visualAnimation: 'float',
+          })
+        ),
+      }));
+      setViewMode('canvas');
+      triggerPreviewAnim();
+      setChatMessages((prev) => [
+        ...prev,
+        {
+          id: createId('msg'),
+          role: 'assistant',
+          text: `Đã áp dụng hiệu ứng chuyển động đồng bộ cho toàn bộ ${activeDeck.slides.length} slide trong bài thuyết trình.`,
+          appliedAction: `Hiệu ứng toàn bài (${activeDeck.slides.length} slide)`,
+          timestamp: new Date().toISOString(),
+        },
+      ]);
+      return;
+    }
 
     setAiBusy(true);
     setErrorBanner(null);
@@ -573,7 +648,16 @@ export default function App() {
 
       let appliedAction: string | undefined;
 
-      if (data.operation === 'animate_current_slide') {
+      if (data.operation === 'animate_all_slides') {
+        const preset = data.animationPreset || {};
+        replaceActiveDeck((deck) => ({
+          ...deck,
+          slides: deck.slides.map((s) => applyAnimationPresetToSlide(s, preset)),
+        }));
+        setViewMode('canvas');
+        triggerPreviewAnim();
+        appliedAction = `Đã thêm hiệu ứng động cho toàn bộ ${activeDeck.slides.length} slide`;
+      } else if (data.operation === 'animate_current_slide') {
         const preset = data.animationPreset || {};
         replaceActiveDeck((deck) => ({
           ...deck,
@@ -649,7 +733,7 @@ export default function App() {
   };
 
   const handleCreateBlankDeck = () => {
-    const defaultTheme = getThemeById('cobalt-studio');
+    const defaultTheme = getThemeById('minimal-light');
     const newDeck: Deck = {
       id: createId('deck'),
       title: 'Bài thuyết trình mới',
@@ -661,6 +745,36 @@ export default function App() {
     setActiveDeckId(newDeck.id);
     setActiveSlideId(newDeck.slides[0].id);
     setHistory({ past: [], future: [] });
+  };
+
+  const handleUseTemplate = (template: DeckTemplate) => {
+    const cloned = cloneDeckFromTemplate(template);
+    setDecks((prev) => [cloned, ...prev]);
+    setActiveDeckId(cloned.id);
+    setActiveSlideId(cloned.slides[0]?.id || '');
+    setHistory({ past: [], future: [] });
+    triggerPreviewAnim();
+  };
+
+  const handleExportJsonBackup = () => {
+    const payload = {
+      app: 'NOPE Slides',
+      version: 3,
+      exportedAt: new Date().toISOString(),
+      activeDeckId: activeDeck.id,
+      decks,
+    };
+    const json = JSON.stringify(payload, null, 2);
+    const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    a.href = url;
+    a.download = `nope-slides-backup-${dateStamp}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
   };
 
   const handleDeleteDeck = (deckId: string) => {
@@ -682,6 +796,8 @@ export default function App() {
       <TopBar
         deckTitle={activeDeck.title}
         onChangeTitle={(title) => replaceActiveDeck((d) => ({ ...d, title }))}
+        theme={theme}
+        onChangeTheme={handleChangeTheme}
         viewMode={viewMode}
         onChangeViewMode={(mode) => {
           setViewMode(mode);
@@ -694,12 +810,15 @@ export default function App() {
         onRedo={handleRedo}
         onInsertElement={handleInsertElement}
         onOpenLibrary={() => setLibraryOpen(true)}
+        onCreateBlankDeck={handleCreateBlankDeck}
+        onExportJsonBackup={handleExportJsonBackup}
         onOpenAIGenerator={() => setAiModalOpen(true)}
         onExportPptx={handleExportPptx}
         exporting={exporting}
         onPresent={() => setPresenting(true)}
         rightPanelOpen={rightPanelOpen}
         onToggleRightPanel={() => setRightPanelOpen((v) => !v)}
+        onShowIntro={() => setShowBrandIntro(true)}
       />
 
       {streamStatus?.active && (
@@ -740,7 +859,7 @@ export default function App() {
         </div>
       )}
 
-      <main className="flex-1 flex min-h-0 overflow-hidden">
+      <main className="flex-1 flex flex-col md:flex-row min-h-0 overflow-hidden relative">
         <SlideRail
           slides={activeDeck.slides}
           activeSlideId={activeSlide.id}
@@ -756,77 +875,82 @@ export default function App() {
           onMoveSlide={handleMoveSlide}
         />
 
-        {viewMode === 'canvas' ? (
-          <CanvasStage
-            slide={activeSlide}
-            theme={theme}
-            previewAnimKey={previewAnimKey}
-            onTriggerPreviewAnim={triggerPreviewAnim}
-            selectedElementId={selectedElementId}
-            editingElementId={editingElementId}
-            onSelectElement={setSelectedElementId}
-            onStartEditElement={setEditingElementId}
-            onStopEditElement={() => setEditingElementId(null)}
-            onUpdateElement={handleUpdateElement}
-            onCommitElementHistory={handleCommitElementHistory}
-            onDeleteElement={handleDeleteElement}
-            onDuplicateElement={handleDuplicateElement}
-            onUpdateSlide={(patch) =>
-              replaceActiveDeck((deck) => ({
-                ...deck,
-                slides: deck.slides.map((s) =>
-                  s.id === activeSlide.id ? { ...s, ...patch } : s
-                ),
-              }))
-            }
-            onGenerateSpeakerNotes={() =>
-              handleTransformSlide(activeSlide.id, 'speaker-notes')
-            }
-            aiBusy={aiBusy}
-          />
-        ) : (
-          <GammaFlowView
-            slides={activeDeck.slides}
-            activeSlideId={activeSlide.id}
-            theme={theme}
-            onSelectSlide={setActiveSlideId}
-            onEditInCanvas={(id) => {
-              setActiveSlideId(id);
-              setViewMode('canvas');
-            }}
-            onAddSlideAfter={(afterId, layout) => handleAddSlide(layout, afterId)}
-            onDuplicateSlide={handleDuplicateSlide}
-            onDeleteSlide={handleDeleteSlide}
-            onTransformSlide={handleTransformSlide}
-            onReflowSlide={handleReflowSlide}
-            aiBusy={aiBusy}
-          />
-        )}
+        <div className="order-1 md:order-2 flex-1 flex min-w-0 min-h-0">
+          {viewMode === 'canvas' ? (
+            <CanvasStage
+              slide={activeSlide}
+              theme={theme}
+              previewAnimKey={previewAnimKey}
+              onTriggerPreviewAnim={triggerPreviewAnim}
+              selectedElementId={selectedElementId}
+              editingElementId={editingElementId}
+              onSelectElement={setSelectedElementId}
+              onStartEditElement={setEditingElementId}
+              onStopEditElement={() => setEditingElementId(null)}
+              onUpdateElement={handleUpdateElement}
+              onCommitElementHistory={handleCommitElementHistory}
+              onDeleteElement={handleDeleteElement}
+              onDuplicateElement={handleDuplicateElement}
+              onUpdateSlide={(patch) =>
+                replaceActiveDeck((deck) => ({
+                  ...deck,
+                  slides: deck.slides.map((s) =>
+                    s.id === activeSlide.id ? { ...s, ...patch } : s
+                  ),
+                }))
+              }
+              onGenerateSpeakerNotes={() =>
+                handleTransformSlide(activeSlide.id, 'speaker-notes')
+              }
+              aiBusy={aiBusy}
+            />
+          ) : (
+            <GammaFlowView
+              slides={activeDeck.slides}
+              activeSlideId={activeSlide.id}
+              theme={theme}
+              onSelectSlide={setActiveSlideId}
+              onEditInCanvas={(id) => {
+                setActiveSlideId(id);
+                setViewMode('canvas');
+              }}
+              onAddSlideAfter={(afterId, layout) => handleAddSlide(layout, afterId)}
+              onDuplicateSlide={handleDuplicateSlide}
+              onDeleteSlide={handleDeleteSlide}
+              onTransformSlide={handleTransformSlide}
+              onReflowSlide={handleReflowSlide}
+              aiBusy={aiBusy}
+            />
+          )}
+        </div>
 
         {rightPanelOpen && (
-          <RightPanel
-            activeSlide={activeSlide}
-            selectedElement={selectedElement}
-            theme={theme}
-            onChangeTheme={handleChangeTheme}
-            onReflowLayout={(layout) => handleReflowSlide(activeSlide.id, layout)}
-            onUpdateSlide={(patch) =>
-              replaceActiveDeck((deck) => ({
-                ...deck,
-                slides: deck.slides.map((s) =>
-                  s.id === activeSlide.id ? { ...s, ...patch } : s
-                ),
-              }))
-            }
-            onUpdateElement={handleUpdateElement}
-            onCommitElementHistory={handleCommitElementHistory}
-            onTriggerPreviewAnim={triggerPreviewAnim}
-            onOpenAIGenerator={() => setAiModalOpen(true)}
-            onTransformSlide={(action) => handleTransformSlide(activeSlide.id, action)}
-            chatMessages={chatMessages}
-            onSendChatMessage={handleSendChatMessage}
-            aiBusy={aiBusy}
-          />
+          <div className="order-3 md:order-3 md:flex md:h-full">
+            <RightPanel
+              activeSlide={activeSlide}
+              selectedElement={selectedElement}
+              theme={theme}
+              onChangeTheme={handleChangeTheme}
+              onReflowLayout={(layout) => handleReflowSlide(activeSlide.id, layout)}
+              onUpdateSlide={(patch) =>
+                replaceActiveDeck((deck) => ({
+                  ...deck,
+                  slides: deck.slides.map((s) =>
+                    s.id === activeSlide.id ? { ...s, ...patch } : s
+                  ),
+                }))
+              }
+              onUpdateElement={handleUpdateElement}
+              onCommitElementHistory={handleCommitElementHistory}
+              onTriggerPreviewAnim={triggerPreviewAnim}
+              onOpenAIGenerator={() => setAiModalOpen(true)}
+              onTransformSlide={(action) => handleTransformSlide(activeSlide.id, action)}
+              chatMessages={chatMessages}
+              onSendChatMessage={handleSendChatMessage}
+              aiBusy={aiBusy}
+              onClose={() => setRightPanelOpen(false)}
+            />
+          </div>
         )}
       </main>
 
@@ -850,7 +974,9 @@ export default function App() {
             setHistory({ past: [], future: [] });
           }
         }}
+        onUseTemplate={handleUseTemplate}
         onCreateBlankDeck={handleCreateBlankDeck}
+        onExportJsonBackup={handleExportJsonBackup}
         onOpenAIGenerator={() => setAiModalOpen(true)}
         onDeleteDeck={handleDeleteDeck}
       />
@@ -863,6 +989,11 @@ export default function App() {
           onExit={() => setPresenting(false)}
         />
       )}
+
+      <BrandIntroOverlay
+        open={showBrandIntro}
+        onDismiss={() => setShowBrandIntro(false)}
+      />
     </div>
   );
 }
