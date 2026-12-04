@@ -19,6 +19,10 @@ export const LAYOUT_OPTIONS: {
   description: string;
 }[] = [
   { id: 'cover', label: 'Trang bìa', description: 'Tiêu đề lớn & mô tả trung tâm' },
+  { id: 'hero-image', label: 'Ảnh bìa toàn cảnh', description: 'Ảnh nền tràn khung & chữ nổi bật' },
+  { id: 'image-left', label: 'Ảnh trái · Nội dung phải', description: 'Hình ảnh bên trái, luận điểm bên phải' },
+  { id: 'image-right', label: 'Nội dung trái · Ảnh phải', description: 'Luận điểm bên trái, hình ảnh bên phải' },
+  { id: 'media-cards', label: '3 thẻ kèm ảnh', description: 'Ba cột kết hợp ảnh & mô tả' },
   { id: 'split', label: 'Chia đôi 2 cột', description: 'Nội dung trái & hình ảnh phải' },
   { id: 'cards', label: 'Lưới 3 thẻ', description: 'Trình bày 3 ý chính song song' },
   { id: 'metrics', label: 'Chỉ số KPI', description: 'Nổi bật số liệu định lượng' },
@@ -154,18 +158,178 @@ export function createSlideFromLayout(
       };
       break;
 
+    case 'hero-image':
+      result = {
+        id: slideId,
+        title: seedTitle || 'Tầm nhìn đột phá qua hình ảnh',
+        layout: 'hero-image',
+        speakerNotes: 'Mở đầu ấn tượng với hình ảnh toàn cảnh và thông điệp trọng tâm.',
+        elements: [
+          {
+            id: createId(),
+            type: 'image',
+            x: 0,
+            y: 0,
+            w: 960,
+            h: 540,
+            zIndex: 1,
+            content: seedTitle || 'Hình ảnh nền toàn cảnh',
+            imageUrl: '/src/assets/images/slide_modern_architecture_1796041559826.jpg',
+            borderRadius: 0,
+          },
+          {
+            id: createId(),
+            type: 'shape',
+            x: 0,
+            y: 0,
+            w: 960,
+            h: 540,
+            zIndex: 2,
+            content: '',
+            bgColor: 'linear-gradient(90deg, rgba(15, 23, 42, 0.84) 0%, rgba(15, 23, 42, 0.54) 58%, rgba(15, 23, 42, 0.25) 100%)',
+            borderRadius: 0,
+          },
+          {
+            id: createId(),
+            type: 'shape',
+            x: 72,
+            y: 136,
+            w: 64,
+            h: 4,
+            zIndex: 3,
+            content: '',
+            bgColor: '#60A5FA',
+            borderRadius: 2,
+          },
+          {
+            id: createId(),
+            type: 'text',
+            x: 72,
+            y: 156,
+            w: 520,
+            h: 28,
+            zIndex: 4,
+            content: 'CHỦ ĐỀ NỔI BẬT · NOPE SLIDES',
+            fontSize: 13,
+            fontWeight: 'semibold',
+            textAlign: 'left',
+            color: '#93C5FD',
+          },
+          {
+            id: createId(),
+            type: 'heading',
+            x: 72,
+            y: 192,
+            w: 680,
+            h: 148,
+            zIndex: 5,
+            content: seedTitle || 'Kể câu chuyện thuyết phục bằng hình ảnh toàn cảnh',
+            fontSize: 42,
+            fontWeight: 'bold',
+            textAlign: 'left',
+            color: '#FFFFFF',
+          },
+          {
+            id: createId(),
+            type: 'text',
+            x: 72,
+            y: 356,
+            w: 600,
+            h: 82,
+            zIndex: 6,
+            content: 'Bố cục Hero Image giữ trọn sức hút thị giác của bức ảnh kèm tiêu đề nổi bật và độ tương phản cao.',
+            fontSize: 17,
+            fontWeight: 'normal',
+            textAlign: 'left',
+            color: '#E2E8F0',
+          },
+        ],
+      };
+      break;
+
+    case 'image-left':
+      result = {
+        id: slideId,
+        title: seedTitle || 'Hình ảnh minh họa bên trái',
+        layout: 'image-left',
+        speakerNotes: 'Giới thiệu hình ảnh trực quan bên trái và phân tích các ý chính bên phải.',
+        elements: [
+          {
+            id: createId(),
+            type: 'image',
+            x: 48,
+            y: 56,
+            w: 404,
+            h: 428,
+            zIndex: 1,
+            content: 'Hình ảnh minh họa nổi bật bên trái',
+            imageUrl: '/src/assets/images/slide_product_hardware_1796041559865.jpg',
+            borderRadius: 14,
+          },
+          {
+            id: createId(),
+            type: 'text',
+            x: 484,
+            y: 58,
+            w: 416,
+            h: 26,
+            zIndex: 2,
+            content: 'TRỰC QUAN & CÂN ĐỐI',
+            fontSize: 12,
+            fontWeight: 'semibold',
+            textAlign: 'left',
+            color: theme.accent,
+          },
+          {
+            id: createId(),
+            type: 'heading',
+            x: 484,
+            y: 90,
+            w: 420,
+            h: 92,
+            zIndex: 3,
+            content: seedTitle || 'Khám phá giải pháp qua góc nhìn thực tế',
+            fontSize: 30,
+            fontWeight: 'bold',
+            textAlign: 'left',
+            color: theme.textPrimary,
+          },
+          {
+            id: createId(),
+            type: 'bullets',
+            x: 484,
+            y: 204,
+            w: 420,
+            h: 272,
+            zIndex: 4,
+            content: 'Điểm nhấn chính',
+            items: [
+              'Đặt hình ảnh trọng tâm bên trái giúp thu hút ánh nhìn ngay lập tức.',
+              'Các luận điểm bên phải ngắn gọn, bổ trợ trực tiếp cho hình ảnh.',
+              'Dễ dàng thay ảnh từ máy, dán URL hoặc nhờ NOPE AI cập nhật chú thích.',
+            ],
+            fontSize: 16,
+            fontWeight: 'normal',
+            textAlign: 'left',
+            color: theme.textSecondary,
+          },
+        ],
+      };
+      break;
+
+    case 'image-right':
     case 'split':
       result = {
         id: slideId,
         title: seedTitle || 'Bối cảnh & Giải pháp',
-        layout: 'split',
+        layout: layout === 'image-right' ? 'image-right' : 'split',
         speakerNotes: 'Phân tích vấn đề thực tế bên trái và minh họa trực quan bên phải.',
         elements: [
           {
             id: createId(),
             type: 'text',
             x: 56,
-            y: 48,
+            y: 54,
             w: 400,
             h: 26,
             zIndex: 1,
@@ -179,12 +343,12 @@ export function createSlideFromLayout(
             id: createId(),
             type: 'heading',
             x: 56,
-            y: 80,
+            y: 86,
             w: 420,
-            h: 88,
+            h: 92,
             zIndex: 2,
             content: seedTitle || 'Từ dữ liệu thô đến quyết định tức thì',
-            fontSize: 32,
+            fontSize: 31,
             fontWeight: 'bold',
             textAlign: 'left',
             color: theme.textPrimary,
@@ -193,15 +357,15 @@ export function createSlideFromLayout(
             id: createId(),
             type: 'bullets',
             x: 56,
-            y: 192,
+            y: 200,
             w: 420,
-            h: 280,
+            h: 276,
             zIndex: 3,
             content: 'Điểm nhấn cốt lõi',
             items: [
               'Tự động chuẩn hóa cấu trúc thông tin chỉ trong vài giây.',
               'Giữ toàn quyền tinh chỉnh bố cục từng thành phần như PowerPoint.',
-              'Đồng bộ màu sắc và phông chữ nhất quán trên toàn bộ bài.',
+              'Đồng bộ màu sắc và hình ảnh nhất quán trên toàn bộ bài.',
             ],
             fontSize: 16,
             fontWeight: 'normal',
@@ -211,13 +375,139 @@ export function createSlideFromLayout(
           {
             id: createId(),
             type: 'image',
-            x: 512,
+            x: 508,
             y: 56,
-            w: 392,
+            w: 404,
             h: 428,
             zIndex: 4,
             content: 'Hình ảnh minh họa không gian làm việc hiện đại',
             imageUrl: '/src/assets/images/slide_team_workspace_1796041560318.jpg',
+            borderRadius: 14,
+          },
+        ],
+      };
+      break;
+
+    case 'media-cards':
+      result = {
+        id: slideId,
+        title: seedTitle || 'Ba điểm nhấn kết hợp hình ảnh',
+        layout: 'media-cards',
+        speakerNotes: 'Giới thiệu từng thẻ hình ảnh từ trái sang phải.',
+        elements: [
+          {
+            id: createId(),
+            type: 'text',
+            x: 56,
+            y: 38,
+            w: 420,
+            h: 24,
+            zIndex: 1,
+            content: 'TRÌNH BÀY ĐA PHƯƠNG TIỆN',
+            fontSize: 12,
+            fontWeight: 'semibold',
+            textAlign: 'left',
+            color: theme.accent,
+          },
+          {
+            id: createId(),
+            type: 'heading',
+            x: 56,
+            y: 66,
+            w: 848,
+            h: 56,
+            zIndex: 2,
+            content: seedTitle || 'Ba góc nhìn trực quan kết hợp hình ảnh & mô tả',
+            fontSize: 29,
+            fontWeight: 'bold',
+            textAlign: 'left',
+            color: theme.textPrimary,
+          },
+          {
+            id: createId(),
+            type: 'image',
+            x: 56,
+            y: 138,
+            w: 266,
+            h: 152,
+            zIndex: 3,
+            content: 'Ảnh minh họa trụ cột 01',
+            imageUrl: '/src/assets/images/slide_modern_architecture_1796041559826.jpg',
+            borderRadius: 12,
+          },
+          {
+            id: createId(),
+            type: 'card',
+            x: 56,
+            y: 302,
+            w: 266,
+            h: 190,
+            zIndex: 4,
+            badge: '01',
+            content: 'Không gian sáng tạo',
+            subcontent: 'Kết nối hình ảnh thực tế với tiêu đề ngắn gọn giúp người nghe ghi nhớ nhanh.',
+            fontSize: 17,
+            color: theme.textPrimary,
+            bgColor: theme.surface,
+            borderColor: theme.border,
+            borderRadius: 12,
+          },
+          {
+            id: createId(),
+            type: 'image',
+            x: 347,
+            y: 138,
+            w: 266,
+            h: 152,
+            zIndex: 5,
+            content: 'Ảnh minh họa trụ cột 02',
+            imageUrl: '/src/assets/images/slide_product_hardware_1796041559865.jpg',
+            borderRadius: 12,
+          },
+          {
+            id: createId(),
+            type: 'card',
+            x: 347,
+            y: 302,
+            w: 266,
+            h: 190,
+            zIndex: 6,
+            badge: '02',
+            content: 'Giải pháp trực quan',
+            subcontent: 'Dễ dàng thay ảnh riêng cho từng thẻ bằng một lần nhấp trên Canvas.',
+            fontSize: 17,
+            color: theme.textPrimary,
+            bgColor: theme.surface,
+            borderColor: theme.border,
+            borderRadius: 12,
+          },
+          {
+            id: createId(),
+            type: 'image',
+            x: 638,
+            y: 138,
+            w: 266,
+            h: 152,
+            zIndex: 7,
+            content: 'Ảnh minh họa trụ cột 03',
+            imageUrl: '/src/assets/images/slide_team_workspace_1796041560318.jpg',
+            borderRadius: 12,
+          },
+          {
+            id: createId(),
+            type: 'card',
+            x: 638,
+            y: 302,
+            w: 266,
+            h: 190,
+            zIndex: 8,
+            badge: '03',
+            content: 'Hợp tác hiệu quả',
+            subcontent: 'NOPE AI hỗ trợ tóm tắt và cập nhật chú thích đồng bộ cho toàn bộ thẻ.',
+            fontSize: 17,
+            color: theme.textPrimary,
+            bgColor: theme.surface,
+            borderColor: theme.border,
             borderRadius: 12,
           },
         ],
@@ -997,11 +1287,11 @@ export function reflowSlideToLayout(
   const fresh = createSlideFromLayout(targetLayout, theme, titleText);
 
   const textChunks: string[] = [];
-  let firstImage: string | undefined;
+  const existingImages: string[] = [];
 
   for (const el of slide.elements) {
-    if (el.type === 'image' && el.imageUrl && !firstImage) {
-      firstImage = el.imageUrl;
+    if (el.type === 'image' && el.imageUrl) {
+      existingImages.push(el.imageUrl);
     }
     if (el.type === 'text' && el.content && el.fontSize && el.fontSize >= 14) {
       textChunks.push(el.content);
@@ -1014,9 +1304,23 @@ export function reflowSlideToLayout(
     }
   }
 
+  let imageCursor = 0;
+  let cardCursor = 0;
   const updatedElements = fresh.elements.map((el) => {
-    if (el.type === 'image' && firstImage) {
-      return { ...el, imageUrl: firstImage };
+    if (el.type === 'image' && existingImages.length > 0) {
+      const chosen = existingImages[imageCursor] || existingImages[0];
+      imageCursor++;
+      return { ...el, imageUrl: chosen };
+    }
+    if (el.type === 'card' && textChunks[cardCursor]) {
+      const chunk = textChunks[cardCursor];
+      cardCursor++;
+      const [cTitle, ...rest] = chunk.split(':');
+      return {
+        ...el,
+        content: cTitle.trim() || el.content,
+        subcontent: rest.length > 0 ? rest.join(':').trim() : el.subcontent,
+      };
     }
     if (el.type === 'bullets' && textChunks.length > 0) {
       return { ...el, items: textChunks.slice(0, 4) };

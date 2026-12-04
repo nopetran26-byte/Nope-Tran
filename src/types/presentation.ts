@@ -10,8 +10,12 @@ export type SlideElementType =
 
 export type SlideLayoutType =
   | 'cover'
+  | 'hero-image'
   | 'split'
+  | 'image-left'
+  | 'image-right'
   | 'cards'
+  | 'media-cards'
   | 'metrics'
   | 'chart'
   | 'timeline'
@@ -36,6 +40,14 @@ export interface ChartDataPoint {
 }
 
 export type GeminiModelId = 'gemini-3-flash' | 'gemini-3.1-pro-preview';
+
+export interface AIImageAttachment {
+  id: string;
+  name: string;
+  mimeType: string;
+  base64: string;
+  dataUrl: string;
+}
 
 export interface SlideElement {
   id: string;
@@ -106,6 +118,7 @@ export interface AIChatMessage {
   id: string;
   role: 'user' | 'assistant';
   text: string;
+  images?: Array<{ name: string; dataUrl: string }>;
   appliedAction?: string;
   timestamp: string;
 }

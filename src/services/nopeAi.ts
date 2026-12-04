@@ -1,5 +1,6 @@
 import { GoogleGenAI, setDefaultBaseUrls, Type } from '@google/genai';
 import {
+  AIImageAttachment,
   AIOutlineItem,
   ElementAnimationType,
   GeminiModelId,
@@ -9,6 +10,7 @@ import {
   SlideTheme,
   SlideTransitionType,
 } from '../types/presentation';
+import { imageUrlToInlineData } from '../utils/imageAttachment';
 import { createId } from '../utils/slideLayouts';
 
 export const DEFAULT_GEMINI_MODEL: GeminiModelId = 'gemini-3-flash';
@@ -309,15 +311,50 @@ function getClientAI(): GoogleGenAI {
   });
 }
 
+export interface AIRetryStatus {
+  attempt: number;
+  maxRetries: number;
+  delayMs: number;
+  message: string;
+}
+
+type RetryListener = (status: AIRetryStatus | null) => void;
+const retryListeners = new Set<RetryListener>();
+let currentRetryStatus: AIRetryStatus | null = null;
+
+function emitRetryStatus(status: AIRetryStatus | null): void {
+  currentRetryStatus = status;
+  retryListeners.forEach((listener) => {
+    try {
+      listener(status);
+    } catch {
+      // ignore listener errors
+    }
+  });
+}
+
+export function subscribeAIRetryStatus(listener: RetryListener): () => void {
+  retryListeners.add(listener);
+  listener(currentRetryStatus);
+  return () => {
+    retryListeners.delete(listener);
+  };
+}
+
 function isTransientError(err: unknown): boolean {
-  const raw = err instanceof Error ? err.message : String(err);
+  const raw = (err instanceof Error ? err.message : String(err)).toLowerCase();
   return (
     raw.includes('503') ||
-    raw.includes('UNAVAILABLE') ||
-    raw.includes('429') ||
+    raw.includes('unavailable') ||
+    raw.includes('overloaded') ||
     raw.includes('high demand') ||
-    raw.includes('ECONNRESET') ||
-    raw.includes('ETIMEDOUT')
+    raw.includes('try again later') ||
+    raw.includes('429') ||
+    raw.includes('resource_exhausted') ||
+    raw.includes('econnreset') ||
+    raw.includes('etimedout') ||
+    raw.includes('network error') ||
+    raw.includes('failed to fetch')
   );
 }
 
@@ -333,16 +370,53 @@ function isModelNotFoundError(err: unknown): boolean {
 }
 
 const resolvedModelCache = new Map<string, string>();
+const MAX_TRANSIENT_RETRIES = 3;
+const RETRY_DELAYS_MS = [1200, 1600, 2000];
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+type GeminiPart = {
+  text?: string;
+  inlineData?: { mimeType: string; data: string };
+};
+
+type GeminiContents = string | { parts: GeminiPart[] };
+
+function buildMultimodalContents(
+  textPrompt: string,
+  images?: AIImageAttachment[]
+): GeminiContents {
+  if (!images || images.length === 0) return textPrompt;
+  const manifest = images
+    .map((img, i) => `- Ảnh đính kèm #${i}: "${img.name}" (${img.mimeType})`)
+    .join('\n');
+  const fullPrompt = `${textPrompt}
+
+[HÌNH ẢNH ĐÍNH KÈM TỪ NGƯỜI DÙNG]:
+${manifest}
+Hướng dẫn xử lý ảnh đính kèm:
+- Quan sát kỹ nội dung, chữ viết, biểu đồ, bố cục hoặc đối tượng trong ảnh đính kèm để trích xuất ý chính, tóm tắt thành slide hoặc thiết kế lại theo phong cách ảnh.
+- Nếu phù hợp để chèn trực tiếp ảnh của người dùng lên slide (hoặc người dùng yêu cầu đưa ảnh vào slide), hãy gán "attachedImageIndex" bằng số thứ tự ảnh (0, 1, ...) và chọn layout giàu hình ảnh ("hero-image", "image-left", "image-right", "media-cards", "hero"). Nếu chỉ đọc thông tin từ ảnh tài liệu để viết slide mà không cần dán ảnh chụp màn hình vào slide, đặt "attachedImageIndex": -1.`;
+
+  const parts: GeminiPart[] = [{ text: fullPrompt }];
+  for (const img of images) {
+    parts.push({
+      inlineData: {
+        mimeType: img.mimeType,
+        data: img.base64,
+      },
+    });
+  }
+  return { parts };
 }
 
 async function generateWithRetry(
   ai: GoogleGenAI,
   params: {
     model?: GeminiModelId;
-    contents: string;
+    contents: GeminiContents;
     config?: Record<string, unknown>;
   }
 ) {
@@ -366,47 +440,70 @@ async function generateWithRetry(
 
   let lastError: unknown;
 
-  for (const model of modelsToTry) {
-    const maxAttempts = 2;
-    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-      try {
-        const res = await ai.models.generateContent({
-          model,
-          contents: params.contents,
-          config: params.config,
-        });
-        resolvedModelCache.set(primary, model);
-        return res;
-      } catch (err) {
-        lastError = err;
-        if (isModelNotFoundError(err)) {
-          break;
+  try {
+    for (const model of modelsToTry) {
+      let transientRetries = 0;
+
+      while (true) {
+        try {
+          const res = await ai.models.generateContent({
+            model,
+            contents: params.contents,
+            config: params.config,
+          });
+          resolvedModelCache.set(primary, model);
+          emitRetryStatus(null);
+          return res;
+        } catch (err) {
+          lastError = err;
+          if (isModelNotFoundError(err)) {
+            emitRetryStatus(null);
+            break;
+          }
+          if (!isTransientError(err)) {
+            throw err;
+          }
+          if (transientRetries >= MAX_TRANSIENT_RETRIES) {
+            throw err;
+          }
+          transientRetries += 1;
+          const delayMs = RETRY_DELAYS_MS[transientRetries - 1] ?? 1800;
+          emitRetryStatus({
+            attempt: transientRetries,
+            maxRetries: MAX_TRANSIENT_RETRIES,
+            delayMs,
+            message: `Máy chủ Gemini đang bận, tự động thử lại (${transientRetries}/${MAX_TRANSIENT_RETRIES})...`,
+          });
+          await sleep(delayMs);
         }
-        if (!isTransientError(err)) {
-          throw err;
-        }
-        const delayMs = 500 * Math.pow(2, attempt - 1);
-        await sleep(delayMs);
       }
     }
-  }
 
-  throw lastError;
+    throw lastError;
+  } finally {
+    emitRetryStatus(null);
+  }
 }
 
 export function formatAIError(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err);
+  const lower = raw.toLowerCase();
   if (raw.includes('PROXY_GENERATION_DISABLED')) {
     return 'Kết nối đang bị chặn bởi proxy Preview. Vui lòng nhập trực tiếp Gemini API Key cá nhân bên dưới và thử lại.';
   }
   if (isModelNotFoundError(err)) {
     return 'Mô hình Gemini được chọn hiện không khả dụng trên API Key này (404). Hệ thống đã thử dự phòng nhưng chưa tìm thấy model phù hợp; vui lòng thử chuyển sang chế độ Flash hoặc kiểm tra quyền API Key.';
   }
-  if (raw.includes('503') || raw.includes('UNAVAILABLE') || raw.includes('high demand')) {
-    return 'Máy chủ Gemini hiện đang quá tải tạm thời (503). Bạn vui lòng đợi vài giây rồi thử lại nhé.';
+  if (
+    raw.includes('503') ||
+    raw.includes('UNAVAILABLE') ||
+    lower.includes('high demand') ||
+    lower.includes('overloaded')
+  ) {
+    return 'Máy chủ Gemini hiện đang quá tải tạm thời (503). Hệ thống đã tự động thử lại 3 lần nhưng máy chủ vẫn bận; bạn vui lòng đợi vài giây rồi thử lại nhé.';
   }
   if (raw.includes('429') || raw.includes('RESOURCE_EXHAUSTED')) {
-    return 'Lượt gọi Gemini API tạm thời đạt giới hạn (429). Vui lòng chờ một lát rồi thử lại.';
+    return 'Lượt gọi Gemini API tạm thời đạt giới hạn (429). Hệ thống đã tự động thử lại nhưng chưa thành công; vui lòng chờ một lát rồi thử lại.';
   }
   if (
     raw.includes('API_KEY_INVALID') ||
@@ -456,7 +553,11 @@ const SPECIALIZED_SLIDE_SYSTEM_INSTRUCTION = `Bạn là NOPE AI — kiến trúc
 Nhiệm vụ của bạn là thiết kế nội dung slide trình chiếu chuẩn mực và xuất JSON sạch để render trực tiếp lên Canvas 16:9:
 1. CHIA DÀN Ý RÕ RÀNG: Mạch truyện logic từ Hook mở đầu -> Bối cảnh/Vấn đề -> Phân tích/Giải pháp -> Số liệu/Minh chứng -> Lộ trình/Hành động -> Kết luận.
 2. CHỌN ĐA DẠNG LAYOUT THEO TỪNG SLIDE (tuyệt đối không lặp liên tiếp một kiểu văn bản):
-   - "hero": Slide trang bìa mở đầu ấn tượng (KHÔNG chép nguyên văn câu lệnh người dùng làm tiêu đề; hãy sáng tạo tiêu đề cuốn hút 5–11 từ).
+   - "hero": Slide trang bìa mở đầu ấn tượng kèm ảnh minh họa bên phải (KHÔNG chép nguyên văn câu lệnh người dùng làm tiêu đề; hãy sáng tạo tiêu đề cuốn hút 5–11 từ).
+   - "hero-image": Slide ảnh bìa tràn khung toàn cảnh (full-bleed) kèm lớp phủ tối và chữ trắng nổi bật.
+   - "image-left": Bố cục Gamma — ảnh lớn bên trái, tiêu đề & gạch đầu dòng bên phải.
+   - "image-right": Bố cục Gamma — tiêu đề & gạch đầu dòng bên trái, ảnh lớn bên phải.
+   - "media-cards": Bố cục Gamma 3 cột kết hợp 3 ảnh minh họa phía trên và 3 thẻ nội dung phía dưới.
    - "two-column": Bố cục chia 2 cột chữ & hình ảnh minh họa cân đối.
    - "cards": Bố cục lưới 3 thẻ song song trình bày 3 luận điểm/trụ cột.
    - "kpi-grid": Lưới 3 chỉ số/số liệu nổi bật định lượng (chỉ số lớn + đơn vị + chú thích ngắn).
@@ -478,6 +579,10 @@ export interface AISlideSpec {
   kicker?: string;
   layout:
     | 'hero'
+    | 'hero-image'
+    | 'image-left'
+    | 'image-right'
+    | 'media-cards'
     | 'two-column'
     | 'kpi-grid'
     | 'callout'
@@ -505,6 +610,8 @@ export interface AISlideSpec {
   quoteAuthor?: string;
   imageChoice?: 'architecture' | 'hardware' | 'workspace';
   imageKeyword?: string;
+  attachedImageIndex?: number;
+  cardImageIndices?: number[];
   transition?: SlideTransitionType;
   animated?: boolean;
   elementAnimation?: ElementAnimationType;
@@ -569,6 +676,10 @@ const SEMANTIC_LAYOUT_MAP: Record<string, SlideLayoutType> = {
 
 const VALID_LAYOUTS = new Set<SlideLayoutType>([
   'cover',
+  'hero-image',
+  'image-left',
+  'image-right',
+  'media-cards',
   'split',
   'cards',
   'metrics',
@@ -626,17 +737,43 @@ export function applyAnimationPresetToSlide(
   };
 }
 
+function resolveAttachedOrStockImage(
+  attachedIndex: number | undefined,
+  spec: Pick<AISlideSpec, 'imageChoice' | 'imageKeyword'>,
+  fallback: 'architecture' | 'hardware' | 'workspace',
+  attachedImages?: AIImageAttachment[]
+): string {
+  if (
+    typeof attachedIndex === 'number' &&
+    attachedIndex >= 0 &&
+    attachedImages &&
+    attachedImages[attachedIndex]
+  ) {
+    return attachedImages[attachedIndex].dataUrl;
+  }
+  return resolveImageFromSpec(
+    spec,
+    fallback === 'hardware' ? 'architecture' : fallback
+  );
+}
+
 export function compileAISlideToCanvas(
   spec: AISlideSpec,
   theme: SlideTheme,
-  motionStyle: 'dynamic' | 'subtle' | 'static' = 'dynamic'
+  motionStyle: 'dynamic' | 'subtle' | 'static' = 'dynamic',
+  attachedImages?: AIImageAttachment[]
 ): Slide {
   const slideId = createId('slide');
   const elements: SlideElement[] = [];
   const layout = normalizeLayout(spec.layout);
 
   if (layout === 'cover') {
-    const imgUrl = resolveImageFromSpec(spec, 'architecture');
+    const imgUrl = resolveAttachedOrStockImage(
+      spec.attachedImageIndex,
+      spec,
+      'architecture',
+      attachedImages
+    );
     elements.push(
       {
         id: createId('el'),
@@ -705,6 +842,264 @@ export function compileAISlideToCanvas(
         borderRadius: 14,
       }
     );
+  } else if (layout === 'hero-image') {
+    const imgUrl = resolveAttachedOrStockImage(
+      spec.attachedImageIndex,
+      spec,
+      'architecture',
+      attachedImages
+    );
+    elements.push(
+      {
+        id: createId('el'),
+        type: 'image',
+        x: 0,
+        y: 0,
+        w: 960,
+        h: 540,
+        zIndex: 1,
+        content: spec.imageKeyword || spec.title,
+        imageUrl: imgUrl,
+        borderRadius: 0,
+      },
+      {
+        id: createId('el'),
+        type: 'shape',
+        x: 0,
+        y: 0,
+        w: 960,
+        h: 540,
+        zIndex: 2,
+        content: '',
+        bgColor:
+          'linear-gradient(90deg, rgba(15, 23, 42, 0.84) 0%, rgba(15, 23, 42, 0.54) 58%, rgba(15, 23, 42, 0.25) 100%)',
+        borderRadius: 0,
+      },
+      {
+        id: createId('el'),
+        type: 'shape',
+        x: 72,
+        y: 136,
+        w: 64,
+        h: 4,
+        zIndex: 3,
+        content: '',
+        bgColor: '#60A5FA',
+        borderRadius: 2,
+      },
+      {
+        id: createId('el'),
+        type: 'text',
+        x: 72,
+        y: 156,
+        w: 520,
+        h: 28,
+        zIndex: 4,
+        content: (spec.kicker || 'CHỦ ĐỀ NỔI BẬT').toUpperCase(),
+        fontSize: 13,
+        fontWeight: 'semibold',
+        textAlign: 'left',
+        color: '#93C5FD',
+      },
+      {
+        id: createId('el'),
+        type: 'heading',
+        x: 72,
+        y: 192,
+        w: 680,
+        h: 148,
+        zIndex: 5,
+        content: spec.title,
+        fontSize: 42,
+        fontWeight: 'bold',
+        textAlign: 'left',
+        color: '#FFFFFF',
+      },
+      {
+        id: createId('el'),
+        type: 'text',
+        x: 72,
+        y: 356,
+        w: 600,
+        h: 82,
+        zIndex: 6,
+        content:
+          spec.subtitle ||
+          (spec.bullets && spec.bullets[0]) ||
+          'Khám phá góc nhìn trực quan kết hợp hình ảnh toàn cảnh và thông điệp trọng tâm.',
+        fontSize: 17,
+        fontWeight: 'normal',
+        textAlign: 'left',
+        color: '#E2E8F0',
+      }
+    );
+  } else if (layout === 'image-left') {
+    const imgUrl = resolveAttachedOrStockImage(
+      spec.attachedImageIndex,
+      spec,
+      'hardware',
+      attachedImages
+    );
+    elements.push(
+      {
+        id: createId('el'),
+        type: 'image',
+        x: 48,
+        y: 56,
+        w: 404,
+        h: 428,
+        zIndex: 1,
+        content: spec.imageKeyword || spec.title,
+        imageUrl: imgUrl,
+        borderRadius: 14,
+      },
+      {
+        id: createId('el'),
+        type: 'text',
+        x: 484,
+        y: 58,
+        w: 416,
+        h: 26,
+        zIndex: 2,
+        content: (spec.kicker || 'TRỰC QUAN & PHÂN TÍCH').toUpperCase(),
+        fontSize: 12,
+        fontWeight: 'semibold',
+        textAlign: 'left',
+        color: theme.accent,
+      },
+      {
+        id: createId('el'),
+        type: 'heading',
+        x: 484,
+        y: 90,
+        w: 420,
+        h: 92,
+        zIndex: 3,
+        content: spec.title,
+        fontSize: 30,
+        fontWeight: 'bold',
+        textAlign: 'left',
+        color: theme.textPrimary,
+      },
+      {
+        id: createId('el'),
+        type: 'bullets',
+        x: 484,
+        y: 204,
+        w: 420,
+        h: 272,
+        zIndex: 4,
+        content: spec.subtitle || 'Ý chính',
+        items:
+          spec.bullets && spec.bullets.length > 0
+            ? spec.bullets.slice(0, 4)
+            : [spec.subtitle || 'Phân tích trực quan bổ trợ cho hình ảnh bên trái.'],
+        fontSize: 16,
+        fontWeight: 'normal',
+        textAlign: 'left',
+        color: theme.textSecondary,
+      }
+    );
+  } else if (layout === 'media-cards') {
+    const cards = (
+      spec.cards && spec.cards.length > 0
+        ? spec.cards
+        : (spec.bullets || []).slice(0, 3).map((b, i) => ({
+            badge: `0${i + 1}`,
+            title: b.split(':')[0] || `Điểm nhấn ${i + 1}`,
+            body: b.includes(':') ? b.split(':').slice(1).join(':').trim() : b,
+          }))
+    ).slice(0, 3);
+
+    while (cards.length < 3) {
+      const idx = cards.length;
+      cards.push({
+        badge: `0${idx + 1}`,
+        title: `Trọng tâm ${idx + 1}`,
+        body: spec.subtitle || 'Điểm nhấn minh họa trực quan.',
+      });
+    }
+
+    elements.push(
+      {
+        id: createId('el'),
+        type: 'text',
+        x: 56,
+        y: 38,
+        w: 420,
+        h: 24,
+        zIndex: 1,
+        content: (spec.kicker || 'TRÌNH BÀY ĐA PHƯƠNG TIỆN').toUpperCase(),
+        fontSize: 12,
+        fontWeight: 'semibold',
+        textAlign: 'left',
+        color: theme.accent,
+      },
+      {
+        id: createId('el'),
+        type: 'heading',
+        x: 56,
+        y: 66,
+        w: 848,
+        h: 56,
+        zIndex: 2,
+        content: spec.title,
+        fontSize: 29,
+        fontWeight: 'bold',
+        textAlign: 'left',
+        color: theme.textPrimary,
+      }
+    );
+
+    const stockCycle: Array<'architecture' | 'hardware' | 'workspace'> = [
+      'architecture',
+      'hardware',
+      'workspace',
+    ];
+    const cardWidth = 266;
+    const gap = 25;
+    cards.forEach((c, idx) => {
+      const specifiedIndex =
+        spec.cardImageIndices?.[idx] ?? (idx === 0 ? spec.attachedImageIndex : undefined);
+      const cardImg =
+        typeof specifiedIndex === 'number' &&
+        specifiedIndex >= 0 &&
+        attachedImages?.[specifiedIndex]
+          ? attachedImages[specifiedIndex].dataUrl
+          : IMAGE_MAP[stockCycle[idx % stockCycle.length]];
+
+      elements.push(
+        {
+          id: createId('el'),
+          type: 'image',
+          x: 56 + idx * (cardWidth + gap),
+          y: 138,
+          w: cardWidth,
+          h: 152,
+          zIndex: 3 + idx * 2,
+          content: c.title || spec.imageKeyword || `Hình minh họa 0${idx + 1}`,
+          imageUrl: cardImg,
+          borderRadius: 12,
+        },
+        {
+          id: createId('el'),
+          type: 'card',
+          x: 56 + idx * (cardWidth + gap),
+          y: 302,
+          w: cardWidth,
+          h: 190,
+          zIndex: 4 + idx * 2,
+          badge: c.badge || `0${idx + 1}`,
+          content: c.title,
+          subcontent: c.body,
+          fontSize: 17,
+          color: theme.textPrimary,
+          bgColor: theme.surface,
+          borderColor: theme.border,
+          borderRadius: 12,
+        }
+      );
+    });
   } else if (layout === 'cards') {
     const cards = (spec.cards && spec.cards.length > 0
       ? spec.cards
@@ -1056,8 +1451,13 @@ export function compileAISlideToCanvas(
         borderRadius: 12,
       }
     );
-  } else if (layout === 'split') {
-    const imgUrl = resolveImageFromSpec(spec, 'workspace');
+  } else if (layout === 'split' || layout === 'image-right') {
+    const imgUrl = resolveAttachedOrStockImage(
+      spec.attachedImageIndex,
+      spec,
+      'workspace',
+      attachedImages
+    );
     elements.push(
       {
         id: createId('el'),
@@ -1252,14 +1652,14 @@ export function compileAISlideToCanvas(
     title: spec.title,
     layout,
     transition:
-      spec.transition ||
-      (motionStyle === 'static' && !spec.animated
-        ? 'none'
-        : layout === 'cover'
-        ? 'zoom'
-        : motionStyle === 'subtle'
-        ? 'fade'
-        : 'slide'),
+      (spec.transition ||
+        (motionStyle === 'static' && !spec.animated
+          ? 'none'
+          : layout === 'cover' || layout === 'hero-image'
+          ? 'zoom'
+          : motionStyle === 'subtle'
+          ? 'fade'
+          : 'slide')),
     speakerNotes: spec.speakerNotes || '',
     imageKeyword: spec.imageKeyword,
     elements: compiledElements,
@@ -1274,7 +1674,7 @@ const SLIDE_SPEC_SCHEMA = {
     layout: {
       type: Type.STRING,
       description:
-        'Chọn một layout phù hợp: hero, two-column, kpi-grid, cards, timeline, callout, comparison, chart, bullets',
+        'Chọn một layout phù hợp: hero, hero-image, image-left, image-right, media-cards, two-column, kpi-grid, cards, timeline, callout, comparison, chart, bullets',
     },
     subtitle: { type: Type.STRING, description: 'Mô tả ngắn cho slide bìa hoặc phụ đề.' },
     bullets: {
@@ -1364,6 +1764,16 @@ const SLIDE_SPEC_SCHEMA = {
       type: Type.STRING,
       description: 'Từ khóa gợi ý hình minh họa phù hợp chủ đề slide.',
     },
+    attachedImageIndex: {
+      type: Type.INTEGER,
+      description:
+        'Nếu muốn chèn trực tiếp ảnh đính kèm của người dùng vào slide này, điền chỉ số 0, 1, 2...; nếu không chèn ảnh đính kèm, đặt -1.',
+    },
+    cardImageIndices: {
+      type: Type.ARRAY,
+      items: { type: Type.INTEGER },
+      description: 'Cho layout media-cards: mảng 3 chỉ số ảnh đính kèm tương ứng từng thẻ (hoặc -1 để dùng ảnh mẫu).',
+    },
     transition: {
       type: Type.STRING,
       description: 'Hiệu ứng chuyển slide: none, fade, slide, zoom.',
@@ -1390,6 +1800,7 @@ export async function generateOutlineWithAI(params: {
   tone?: string;
   audience?: string;
   model?: GeminiModelId;
+  images?: AIImageAttachment[];
 }): Promise<{ deckTitle: string; outline: AIOutlineItem[] }> {
   const {
     prompt,
@@ -1397,10 +1808,11 @@ export async function generateOutlineWithAI(params: {
     tone = 'Chuyên nghiệp',
     audience = 'Đội ngũ và đối tác',
     model = DEFAULT_GEMINI_MODEL,
+    images,
   } = params;
 
-  if (!prompt || !prompt.trim()) {
-    throw new Error('Vui lòng nhập chủ đề để NOPE AI lập dàn ý.');
+  if ((!prompt || !prompt.trim()) && (!images || images.length === 0)) {
+    throw new Error('Vui lòng nhập chủ đề hoặc đính kèm ảnh để NOPE AI lập dàn ý.');
   }
 
   try {
@@ -1408,17 +1820,19 @@ export async function generateOutlineWithAI(params: {
     const targetCount = Math.max(1, Math.min(30, Number(slideCount) || 6));
     const guidance = buildAudienceGuidance(audience);
 
-    const response = await generateWithRetry(ai, {
-      model,
-      contents: `Yêu cầu từ người dùng: "${prompt.trim()}"
+    const textPrompt = `Yêu cầu từ người dùng: "${(prompt || 'Phân tích và tạo bài thuyết trình từ hình ảnh đính kèm').trim()}"
 Số lượng slide: chính xác ${targetCount} slide.
 Văn phong: ${tone}.
 
 ${guidance}
 
 Hãy lập dàn ý gồm đúng ${targetCount} slide với mạch kể chuyện chặt chẽ:
-- Slide 1 dùng layout "hero" với tên chủ đề MỚI MẺ, sáng tạo (không chép nguyên câu lệnh người dùng).
-- Các slide tiếp theo tự động xen kẽ linh hoạt: "two-column", "cards", "kpi-grid", "chart", "timeline", "comparison", "callout" — không để 2 slide liên tiếp trùng layout.`,
+- Slide 1 dùng layout "hero" hoặc "hero-image" với tên chủ đề MỚI MẺ, sáng tạo (không chép nguyên câu lệnh người dùng).
+- Các slide tiếp theo tự động xen kẽ linh hoạt: "image-left", "image-right", "media-cards", "cards", "kpi-grid", "chart", "timeline", "comparison", "callout" — không để 2 slide liên tiếp trùng layout.`;
+
+    const response = await generateWithRetry(ai, {
+      model,
+      contents: buildMultimodalContents(textPrompt, images),
       config: {
         systemInstruction: SPECIALIZED_SLIDE_SYSTEM_INSTRUCTION,
         responseMimeType: 'application/json',
@@ -1453,7 +1867,9 @@ Hãy lập dàn ý gồm đúng ${targetCount} slide với mạch kể chuyện 
     };
 
     return {
-      deckTitle: parsed.deckTitle || prompt.trim().slice(0, 60),
+      deckTitle:
+        parsed.deckTitle ||
+        (prompt.trim() ? prompt.trim().slice(0, 60) : 'Bài thuyết trình từ hình ảnh'),
       outline: (parsed.outline || []).map((item, i) => ({
         id: createId(`out_${i}`),
         title: item.title,
@@ -1474,6 +1890,7 @@ export async function streamDeckWithAI(params: {
   motionStyle?: 'dynamic' | 'subtle' | 'static';
   model?: GeminiModelId;
   outline?: AIOutlineItem[];
+  images?: AIImageAttachment[];
   theme: SlideTheme;
   onTitle?: (deckTitle: string) => void;
   onSlide: (slide: Slide, index: number) => void;
@@ -1486,18 +1903,25 @@ export async function streamDeckWithAI(params: {
     motionStyle = 'dynamic',
     model = DEFAULT_GEMINI_MODEL,
     outline,
+    images,
     theme,
     onTitle,
     onSlide,
   } = params;
 
-  if ((!prompt || !prompt.trim()) && (!outline || outline.length === 0)) {
-    throw new Error('Vui lòng nhập chủ đề hoặc dàn ý cho NOPE AI.');
+  if (
+    (!prompt || !prompt.trim()) &&
+    (!outline || outline.length === 0) &&
+    (!images || images.length === 0)
+  ) {
+    throw new Error('Vui lòng nhập chủ đề, dàn ý hoặc đính kèm ảnh cho NOPE AI.');
   }
 
   try {
     const ai = getClientAI();
     const targetCount = outline?.length || Math.max(1, Math.min(30, Number(slideCount) || 6));
+
+    const effectivePrompt = prompt.trim() || 'Chuyển nội dung và thông điệp từ ảnh đính kèm thành bài thuyết trình trực quan.';
 
     const outlineInstruction =
       outline && outline.length > 0
@@ -1507,14 +1931,11 @@ export async function streamDeckWithAI(params: {
                 `Slide ${idx + 1} (layout: ${item.layout}): "${item.title}" — ${item.summary}`
             )
             .join('\n')}`
-        : `Hãy tạo bộ slide gồm CHÍNH XÁC ${targetCount} slide về chủ đề:\n"${prompt.trim()}"`;
+        : `Hãy tạo bộ slide gồm CHÍNH XÁC ${targetCount} slide về chủ đề:\n"${effectivePrompt}"`;
 
     const guidance = buildAudienceGuidance(audience);
 
-    // Direct generateContent with JSON schema (fast & reliable, avoids streaming hang at 0 slides)
-    const response = await generateWithRetry(ai, {
-      model,
-      contents: `${outlineInstruction}
+    const textPrompt = `${outlineInstruction}
 
 Văn phong: ${tone}
 Chủ đề giao diện đang dùng: ${theme.name} (${theme.isDark ? 'Nền tối' : 'Nền sáng'})
@@ -1523,10 +1944,15 @@ ${guidance}
 
 Yêu cầu JSON đầu ra:
 - Trả về đúng ${targetCount} phần tử trong mảng "slides".
-- Slide 1 dùng layout "hero" với tên chủ đề sáng tạo mới mẻ (tuyệt đối không copy nguyên câu lệnh người dùng).
-- Xen kẽ đa dạng các layout: "two-column", "cards", "kpi-grid", "chart", "timeline", "comparison", "callout" (không lặp kiểu văn bản thuần liên tiếp).
+- Slide 1 dùng layout "hero" hoặc "hero-image" với tên chủ đề sáng tạo mới mẻ (tuyệt đối không copy nguyên câu lệnh người dùng).
+- Xen kẽ đa dạng các layout kiểu Gamma: "image-left", "image-right", "media-cards", "cards", "kpi-grid", "chart", "timeline", "comparison", "callout" (không lặp kiểu văn bản thuần liên tiếp).
 - Phong cách chuyển động mặc định: ${motionStyle}. Nếu "dynamic", bật animated = true.
-- Mỗi slide phải có đầy đủ "speakerNotes" (2-3 câu tự nhiên) và "imageKeyword" (từ khóa gợi ý hình minh họa).`,
+- Mỗi slide phải có đầy đủ "speakerNotes" (2-3 câu tự nhiên) và "imageKeyword" (từ khóa gợi ý hình minh họa).`;
+
+    // Direct generateContent with JSON schema (fast & reliable, avoids streaming hang at 0 slides)
+    const response = await generateWithRetry(ai, {
+      model,
+      contents: buildMultimodalContents(textPrompt, images),
       config: {
         systemInstruction: SPECIALIZED_SLIDE_SYSTEM_INSTRUCTION,
         responseMimeType: 'application/json',
@@ -1559,7 +1985,7 @@ Yêu cầu JSON đầu ra:
     }
 
     specs.forEach((spec, idx) => {
-      const compiled = compileAISlideToCanvas(spec, theme, motionStyle);
+      const compiled = compileAISlideToCanvas(spec, theme, motionStyle, images);
       onSlide(compiled, idx);
     });
 
@@ -1576,6 +2002,7 @@ export async function generateSingleSlideWithAI(params: {
   insertContext: string;
   theme: SlideTheme;
   model?: GeminiModelId;
+  images?: AIImageAttachment[];
 }): Promise<Slide> {
   const {
     idea,
@@ -1584,6 +2011,7 @@ export async function generateSingleSlideWithAI(params: {
     insertContext,
     theme,
     model = DEFAULT_GEMINI_MODEL,
+    images,
   } = params;
 
   try {
@@ -1595,11 +2023,11 @@ export async function generateSingleSlideWithAI(params: {
     const userIdeaInstruction =
       idea && idea.trim()
         ? `Ý tưởng hoặc nội dung người dùng muốn bổ sung:\n"${idea.trim()}"`
+        : images && images.length > 0
+        ? 'Người dùng đã đính kèm ảnh nhưng không ghi chú thêm: Hãy chuyển đổi/thiết kế 1 slide trực quan xoay quanh hình ảnh đính kèm (dùng image-left, image-right, hero-image hoặc media-cards và gán attachedImageIndex tương ứng).'
         : 'Người dùng để trống ý tưởng: Hãy tự phân tích mạch bài thuyết trình hiện có và đề xuất 1 slide bổ sung logic, giá trị cao còn thiếu (ví dụ: số liệu minh chứng, phân tích so sánh, ví dụ thực tế hoặc lộ trình hành động).';
 
-    const response = await generateWithRetry(ai, {
-      model,
-      contents: `Bài thuyết trình: "${deckTitle}"
+    const textPrompt = `Bài thuyết trình: "${deckTitle}"
 Chủ đề giao diện đang dùng: ${theme.name} (${theme.isDark ? 'Nền tối' : 'Nền sáng'})
 Vị trí chèn: ${insertContext}
 Danh sách các slide hiện có:
@@ -1607,7 +2035,11 @@ ${outlineSummary}
 
 ${userIdeaInstruction}
 
-Hãy tạo đúng 1 slide mới đồng bộ với ngữ cảnh, giọng văn và chủ đề màu hiện tại. Chọn một layout trực quan khác biệt với các slide kề bên ("cards", "kpi-grid", "two-column", "chart", "timeline", "comparison", hoặc "callout").`,
+Hãy tạo đúng 1 slide mới đồng bộ với ngữ cảnh, giọng văn và chủ đề màu hiện tại. Chọn một layout trực quan khác biệt với các slide kề bên ("image-left", "image-right", "hero-image", "media-cards", "cards", "kpi-grid", "two-column", "chart", "timeline", "comparison", hoặc "callout").`;
+
+    const response = await generateWithRetry(ai, {
+      model,
+      contents: buildMultimodalContents(textPrompt, images),
       config: {
         systemInstruction: SPECIALIZED_SLIDE_SYSTEM_INSTRUCTION,
         responseMimeType: 'application/json',
@@ -1616,7 +2048,7 @@ Hãy tạo đúng 1 slide mới đồng bộ với ngữ cảnh, giọng văn v�
     });
 
     const spec = JSON.parse(response.text || '{}') as AISlideSpec;
-    return compileAISlideToCanvas(spec, theme, 'dynamic');
+    return compileAISlideToCanvas(spec, theme, 'dynamic', images);
   } catch (err) {
     throw new Error(formatAIError(err));
   }
@@ -1774,6 +2206,7 @@ export type CopilotActionType =
   | 'UPDATE_BACKGROUND'
   | 'UPDATE_STYLE'
   | 'UPDATE_CONTENT'
+  | 'UPDATE_IMAGE'
   | 'ADD_ELEMENT'
   | 'APPLY_THEME'
   | 'ANIMATE_SLIDE'
@@ -1795,6 +2228,9 @@ export interface CopilotAction {
   fontWeight?: 'normal' | 'medium' | 'semibold' | 'bold';
   title?: string;
   speakerNotes?: string;
+  targetElementId?: string;
+  attachedImageIndex?: number;
+  imageUrl?: string;
   elementUpdates?: Array<{
     elementId: string;
     content?: string;
@@ -1802,7 +2238,15 @@ export interface CopilotAction {
     badge?: string;
     items?: string[];
   }>;
-  elementType?: 'card' | 'metric' | 'chart' | 'shape' | 'heading' | 'text' | 'bullets';
+  elementType?:
+    | 'card'
+    | 'metric'
+    | 'chart'
+    | 'shape'
+    | 'heading'
+    | 'text'
+    | 'bullets'
+    | 'image';
   content?: string;
   subcontent?: string;
   badge?: string;
@@ -1824,6 +2268,7 @@ export async function copilotWithAI(params: {
   allSlideTitles?: string[];
   theme: SlideTheme;
   model?: GeminiModelId;
+  images?: AIImageAttachment[];
 }): Promise<{
   reply: string;
   actions: CopilotAction[];
@@ -1836,10 +2281,11 @@ export async function copilotWithAI(params: {
     allSlideTitles,
     theme,
     model = DEFAULT_GEMINI_MODEL,
+    images,
   } = params;
 
-  if (!message || !message.trim()) {
-    throw new Error('Vui lòng nhập yêu cầu cho NOPE AI.');
+  if ((!message || !message.trim()) && (!images || images.length === 0)) {
+    throw new Error('Vui lòng nhập yêu cầu hoặc đính kèm ảnh cho NOPE AI.');
   }
 
   try {
@@ -1868,19 +2314,26 @@ export async function copilotWithAI(params: {
         content: el.content,
         subcontent: el.subcontent,
         items: el.items,
+        imageUrl: el.imageUrl
+          ? el.imageUrl.startsWith('data:')
+            ? '[embedded-image]'
+            : el.imageUrl
+          : undefined,
       })),
     });
 
-    const response = await generateWithRetry(ai, {
-      model,
-      contents: `Ngữ cảnh bài thuyết trình "${deckTitle || ''}":
+    const userText =
+      message.trim() ||
+      'Hãy xem hình ảnh đính kèm và xử lý trực quan nhất trên slide (chèn ảnh hoặc chuyển thành slide phù hợp).';
+
+    const promptText = `Ngữ cảnh bài thuyết trình "${deckTitle || ''}":
 - Chủ đề hiện tại: ${theme.id} (${theme.name}, ${theme.isDark ? 'Nền tối' : 'Nền sáng'})
 - Danh sách slide: ${(allSlideTitles || []).join(' -> ')}
 - Dữ liệu JSON của slide đang chọn trên Canvas:
 ${compactSlideJson}
 
 Yêu cầu từ người dùng trong khung chat:
-"${message.trim()}"
+"${userText}"
 
 HÃY TRẢ VỀ DANH SÁCH HÀNH ĐỘNG (actions) ĐỂ THỰC THI TRỰC TIẾP TRÊN CANVAS:
 1. "UPDATE_BACKGROUND": Khi người dùng muốn tô nền / đổi màu nền / nền gradient ("tô nền cho slide", "đổi nền sang màu xanh đậm", "nền gradient cho toàn bài"...).
@@ -1889,18 +2342,24 @@ HÃY TRẢ VỀ DANH SÁCH HÀNH ĐỘNG (actions) ĐỂ THỰC THI TRỰC TIẾ
    - LƯU Ý TƯƠNG PHẢN: Nếu đổi nền sang màu TỐI mà chữ hiện tại đang tối, HÃY KÈM THÊM 1 action "UPDATE_STYLE" (target: "all_text", color: "#F8FAFC") để chữ tự động sáng rõ! Nếu đổi nền sang màu SÁNG mà chữ đang sáng, đổi color về "#0F172A".
 2. "UPDATE_STYLE": Khi người dùng muốn đổi màu chữ, tăng/giảm cỡ chữ ("làm chữ to lên", "thu nhỏ chữ", "căn giữa tiêu đề", "đổi font chữ").
    - target: "all_text" | "heading" | "body" | "selected".
-   - Dùng fontSizeDelta (vd +4 hoặc -2) hoặc fontSize cụ thể, color (hex), fontFamily (vd '"Bricolage Grotesque", sans-serif' hoặc '"Plus Jakarta Sans", sans-serif' hoặc '"JetBrains Mono", monospace'), textAlign ("left" | "center" | "right"), fontWeight.
+   - Dùng fontSizeDelta (vd +4 hoặc -2) hoặc fontSize cụ thể, color (hex), fontFamily, textAlign ("left" | "center" | "right"), fontWeight.
 3. "UPDATE_CONTENT": Khi người dùng muốn sửa, viết lại, rút gọn hoặc thay đổi nội dung text trên slide hiện tại.
    - Gửi elementUpdates với đúng "elementId" lấy từ JSON slide ở trên (và có thể cập nhật title / speakerNotes).
-4. "ADD_ELEMENT": Khi người dùng muốn chèn thêm thẻ nội dung ("card"), chỉ số ("metric"), biểu đồ ("chart"), hình khối ("shape") hoặc văn bản vào slide đang chọn.
-5. "APPLY_THEME": Khi người dùng muốn đổi sang 1 trong 5 chủ đề ("minimal-light", "midnight-dark", "ocean-blue", "emerald-academic", "warm-editorial").
-6. "ANIMATE_SLIDE" hoặc "ANIMATE_DECK": Khi người dùng yêu cầu thêm hiệu ứng chuyển động / ảnh động cho slide hiện tại hoặc cả bài.
-7. "ADD_SLIDES": Khi người dùng yêu cầu thêm 1 hoặc nhiều slide mới (tạo đầy đủ trong trường slides).
-8. "REPLACE_SLIDE": Khi người dùng muốn tái cấu trúc toàn bộ slide hiện tại sang bố cục mới hoàn toàn.
-9. "NONE": Chỉ dùng nếu người dùng thuần túy hỏi thông tin ngoài việc chỉnh sửa slide.`,
+4. "UPDATE_IMAGE": Khi người dùng muốn thay ảnh đính kèm vào một phần tử ảnh sẵn có trên slide hoặc cập nhật chú thích ("content") của ảnh đó.
+   - Điền targetElementId (ID phần tử type="image" từ JSON slide), attachedImageIndex (0, 1, ... nếu thay bằng ảnh đính kèm) hoặc imageUrl, và content (chú thích mới cho ảnh).
+5. "ADD_ELEMENT": Khi người dùng muốn chèn thêm ảnh đính kèm (elementType: "image", kèm attachedImageIndex: 0 và content chú thích), thẻ nội dung ("card"), chỉ số ("metric"), biểu đồ ("chart"), hình khối ("shape") hoặc văn bản vào slide đang chọn.
+6. "APPLY_THEME": Khi người dùng muốn đổi sang 1 trong 5 chủ đề ("minimal-light", "midnight-dark", "ocean-blue", "emerald-academic", "warm-editorial").
+7. "ANIMATE_SLIDE" hoặc "ANIMATE_DECK": Khi người dùng yêu cầu thêm hiệu ứng chuyển động / ảnh động cho slide hiện tại hoặc cả bài.
+8. "ADD_SLIDES": Khi người dùng yêu cầu thêm 1 hoặc nhiều slide mới (tạo đầy đủ trong trường slides; có thể dùng bố cục "hero-image", "image-left", "image-right", "media-cards" và gán attachedImageIndex).
+9. "REPLACE_SLIDE": Khi người dùng muốn tái cấu trúc toàn bộ slide hiện tại sang bố cục mới hoàn toàn (vd: đổi sang "image-left", "image-right", "hero-image", "media-cards" kèm ảnh đính kèm).
+10. "NONE": Chỉ dùng nếu người dùng thuần túy hỏi thông tin ngoài việc chỉnh sửa slide.`;
+
+    const response = await generateWithRetry(ai, {
+      model,
+      contents: buildMultimodalContents(promptText, images),
       config: {
         systemInstruction:
-          'Bạn là NOPE AI — Copilot chỉnh sửa Canvas trực tiếp của NOPE Slides. Tuyệt đối KHÔNG từ chối yêu cầu chỉnh sửa màu nền, kiểu chữ, nội dung hay bố cục của người dùng; hãy luôn xuất ra mảng JSON "actions" hợp lệ để ứng dụng cập nhật trạng thái slide ngay lập tức, kèm "reply" ngắn gọn thân thiện bằng tiếng Việt.',
+          'Bạn là NOPE AI — Copilot chỉnh sửa Canvas trực tiếp của NOPE Slides với khả năng đọc hiểu và thiết kế đa phương thức từ hình ảnh đính kèm. Tuyệt đối KHÔNG từ chối yêu cầu chỉnh sửa màu nền, kiểu chữ, hình ảnh, nội dung hay bố cục của người dùng; hãy luôn xuất ra mảng JSON "actions" hợp lệ để ứng dụng cập nhật trạng thái slide ngay lập tức, kèm "reply" ngắn gọn thân thiện bằng tiếng Việt.',
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,
@@ -1917,7 +2376,7 @@ HÃY TRẢ VỀ DANH SÁCH HÀNH ĐỘNG (actions) ĐỂ THỰC THI TRỰC TIẾ
                   type: {
                     type: Type.STRING,
                     description:
-                      'UPDATE_BACKGROUND | UPDATE_STYLE | UPDATE_CONTENT | ADD_ELEMENT | APPLY_THEME | ANIMATE_SLIDE | ANIMATE_DECK | ADD_SLIDES | REPLACE_SLIDE | NONE',
+                      'UPDATE_BACKGROUND | UPDATE_STYLE | UPDATE_CONTENT | UPDATE_IMAGE | ADD_ELEMENT | APPLY_THEME | ANIMATE_SLIDE | ANIMATE_DECK | ADD_SLIDES | REPLACE_SLIDE | NONE',
                   },
                   scope: { type: Type.STRING, description: 'current hoặc all (cho UPDATE_BACKGROUND)' },
                   backgroundColor: { type: Type.STRING, description: 'Mã hex hoặc CSS linear-gradient(...)' },
@@ -1930,6 +2389,9 @@ HÃY TRẢ VỀ DANH SÁCH HÀNH ĐỘNG (actions) ĐỂ THỰC THI TRỰC TIẾ
                   fontWeight: { type: Type.STRING, description: 'normal | medium | semibold | bold' },
                   title: { type: Type.STRING },
                   speakerNotes: { type: Type.STRING },
+                  targetElementId: { type: Type.STRING },
+                  attachedImageIndex: { type: Type.INTEGER },
+                  imageUrl: { type: Type.STRING },
                   elementUpdates: {
                     type: Type.ARRAY,
                     items: {
@@ -1946,7 +2408,7 @@ HÃY TRẢ VỀ DANH SÁCH HÀNH ĐỘNG (actions) ĐỂ THỰC THI TRỰC TIẾ
                   },
                   elementType: {
                     type: Type.STRING,
-                    description: 'card | metric | chart | shape | heading | text | bullets',
+                    description: 'card | metric | chart | shape | heading | text | bullets | image',
                   },
                   content: { type: Type.STRING },
                   subcontent: { type: Type.STRING },
@@ -2004,13 +2466,124 @@ HÃY TRẢ VỀ DANH SÁCH HÀNH ĐỘNG (actions) ĐỂ THỰC THI TRỰC TIẾ
     const actions: CopilotAction[] = (parsed.actions || []).map((act) => ({
       ...act,
       slides: act.slides
-        ? act.slides.map((s) => compileAISlideToCanvas(s, theme))
+        ? act.slides.map((s) => compileAISlideToCanvas(s, theme, 'dynamic', images))
         : undefined,
     }));
 
     return {
       reply: parsed.reply || 'Đã áp dụng thay đổi trực tiếp lên slide của bạn.',
       actions,
+    };
+  } catch (err) {
+    throw new Error(formatAIError(err));
+  }
+}
+
+export async function updateImageContentWithAI(params: {
+  slide: Slide;
+  imageElement: SlideElement;
+  theme: SlideTheme;
+  model?: GeminiModelId;
+}): Promise<{
+  caption: string;
+  speakerNotes?: string;
+  elementUpdates?: Array<{
+    elementId: string;
+    content?: string;
+    subcontent?: string;
+    items?: string[];
+  }>;
+  reply: string;
+}> {
+  const { slide, imageElement, theme, model = DEFAULT_GEMINI_MODEL } = params;
+
+  try {
+    const ai = getClientAI();
+    const inlineImg = imageElement.imageUrl
+      ? await imageUrlToInlineData(imageElement.imageUrl)
+      : null;
+
+    const slideSummary = JSON.stringify({
+      title: slide.title,
+      layout: slide.layout,
+      theme: theme.name,
+      targetImageId: imageElement.id,
+      currentImageCaption: imageElement.content || '',
+      elements: slide.elements
+        .filter((el) => el.type !== 'shape' && el.type !== 'image')
+        .map((el) => ({
+          id: el.id,
+          type: el.type,
+          content: el.content,
+          subcontent: el.subcontent,
+          items: el.items,
+        })),
+    });
+
+    const promptText = `Hãy quan sát bức ảnh được chọn trên slide (id: "${imageElement.id}") và dữ liệu slide dưới đây:
+${slideSummary}
+
+Hãy thực hiện 3 việc bằng tiếng Việt tự nhiên, súc tích:
+1. Viết "caption" mới thật súc tích (8-16 từ) mô tả hoặc chú thích đắt giá cho bức ảnh này trong ngữ cảnh slide.
+2. Nếu có phần tử văn bản/tiêu đề/bullet đi kèm trên slide cần đồng bộ theo nội dung ảnh, gợi ý trong "elementUpdates" (dùng đúng id sẵn có, chỉ sửa tối đa 1-2 phần tử quan trọng nhất để nội dung gắn kết với ảnh).
+3. Cập nhật "speakerNotes" (2-3 câu tự nhiên nhắc đến điểm nhấn trực quan từ bức ảnh).`;
+
+    const parts: GeminiPart[] = [{ text: promptText }];
+    if (inlineImg) {
+      parts.push({ inlineData: inlineImg });
+    }
+
+    const response = await generateWithRetry(ai, {
+      model,
+      contents: { parts },
+      config: {
+        systemInstruction:
+          'Bạn là NOPE AI, chuyên gia biên tập nội dung và chú thích hình ảnh cho slide thuyết trình. Trả về JSON đúng schema.',
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            caption: { type: Type.STRING },
+            speakerNotes: { type: Type.STRING },
+            elementUpdates: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  elementId: { type: Type.STRING },
+                  content: { type: Type.STRING },
+                  subcontent: { type: Type.STRING },
+                  items: { type: Type.ARRAY, items: { type: Type.STRING } },
+                },
+                required: ['elementId'],
+              },
+            },
+            reply: { type: Type.STRING },
+          },
+          required: ['caption', 'reply'],
+        },
+      },
+    });
+
+    const parsed = JSON.parse(response.text || '{}') as {
+      caption?: string;
+      speakerNotes?: string;
+      elementUpdates?: Array<{
+        elementId: string;
+        content?: string;
+        subcontent?: string;
+        items?: string[];
+      }>;
+      reply?: string;
+    };
+
+    return {
+      caption: parsed.caption || imageElement.content || slide.title,
+      speakerNotes: parsed.speakerNotes,
+      elementUpdates: parsed.elementUpdates,
+      reply:
+        parsed.reply ||
+        'NOPE AI đã phân tích hình ảnh và cập nhật chú thích cùng nội dung đi kèm trên slide.',
     };
   } catch (err) {
     throw new Error(formatAIError(err));

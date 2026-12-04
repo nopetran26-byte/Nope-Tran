@@ -10,6 +10,7 @@ import {
   ChevronUp,
   Copy,
   ImagePlus,
+  Link2,
   Minus,
   Play,
   Plus,
@@ -17,6 +18,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { Slide, SlideElement, SlideTheme } from '../types/presentation';
+import { processImageFile } from '../utils/imageAttachment';
 import { CANVAS_WIDTH } from '../utils/slideLayouts';
 import { SlideRenderer } from './SlideRenderer';
 
@@ -36,6 +38,7 @@ interface CanvasStageProps {
   onDuplicateElement: (id: string) => void;
   onUpdateSlide: (patch: Partial<Slide>) => void;
   onGenerateSpeakerNotes: () => void;
+  onUpdateImageWithAI?: (elementId: string) => void;
   aiBusy: boolean;
 }
 
@@ -55,12 +58,15 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
   onDuplicateElement,
   onUpdateSlide,
   onGenerateSpeakerNotes,
+  onUpdateImageWithAI,
   aiBusy,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [fitScale, setFitScale] = useState(0.8);
   const [zoomMode, setZoomMode] = useState<'fit' | 0.65 | 0.85 | 1>('fit');
+  const [urlEditorOpen, setUrlEditorOpen] = useState(false);
+  const [urlDraft, setUrlDraft] = useState('');
   const [notesOpen, setNotesOpen] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 768 : true
   );
@@ -88,18 +94,32 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
   const activeScale = zoomMode === 'fit' ? fitScale : zoomMode;
   const selectedEl = slide.elements.find((e) => e.id === selectedElementId) || null;
 
-  const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  useEffect(() => {
+    setUrlEditorOpen(false);
+    if (selectedEl?.type === 'image') {
+      const curUrl = selectedEl.imageUrl || '';
+      setUrlDraft(curUrl.startsWith('data:') ? '' : curUrl);
+    } else {
+      setUrlDraft('');
+    }
+  }, [selectedEl?.id, selectedEl?.type, selectedEl?.imageUrl]);
+
+  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file || !selectedEl) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        onUpdateElement(selectedEl.id, { imageUrl: reader.result });
-        onCommitElementHistory();
-      }
-    };
-    reader.readAsDataURL(file);
     e.target.value = '';
+    if (!file || !selectedEl) return;
+    const processed = await processImageFile(file);
+    if (processed) {
+      onUpdateElement(selectedEl.id, { imageUrl: processed.dataUrl });
+      onCommitElementHistory();
+    }
+  };
+
+  const handleApplyImageUrl = () => {
+    if (!selectedEl || !urlDraft.trim()) return;
+    onUpdateElement(selectedEl.id, { imageUrl: urlDraft.trim() });
+    onCommitElementHistory();
+    setUrlEditorOpen(false);
   };
 
   return (
@@ -242,8 +262,56 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
                   className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md whitespace-nowrap"
                 >
                   <ImagePlus className="w-3.5 h-3.5" />
-                  <span>Tải ảnh lên</span>
+                  <span>Thay ảnh từ máy</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setUrlEditorOpen((v) => !v)}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md whitespace-nowrap transition-colors ${
+                    urlEditorOpen
+                      ? 'bg-slate-900 text-white'
+                      : 'text-slate-700 bg-slate-100 hover:bg-slate-200'
+                  }`}
+                >
+                  <Link2 className="w-3.5 h-3.5" />
+                  <span>URL ảnh</span>
+                </button>
+                {urlEditorOpen && (
+                  <div className="flex items-center gap-1">
+                    <input
+                      type="url"
+                      value={urlDraft}
+                      onChange={(e) => setUrlDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleApplyImageUrl();
+                        }
+                      }}
+                      placeholder="https://..."
+                      className="w-44 px-2 py-1 text-xs bg-slate-50 border border-slate-300 rounded-md outline-none focus:border-blue-600 focus:bg-white"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleApplyImageUrl}
+                      disabled={!urlDraft.trim()}
+                      className="px-2 py-1 text-xs font-medium bg-blue-700 text-white rounded-md hover:bg-blue-800 disabled:opacity-40 whitespace-nowrap"
+                    >
+                      Áp dụng
+                    </button>
+                  </div>
+                )}
+                {onUpdateImageWithAI && (
+                  <button
+                    type="button"
+                    disabled={aiBusy}
+                    onClick={() => onUpdateImageWithAI(selectedEl.id)}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-md whitespace-nowrap disabled:opacity-50"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>{aiBusy ? 'Đang phân tích...' : 'AI cập nhật chú thích'}</span>
+                  </button>
+                )}
               </>
             )}
 

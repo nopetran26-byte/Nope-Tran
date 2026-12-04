@@ -1,5 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import {
+  ImagePlus,
+  Link2,
   Palette,
   Send,
   Sparkles,
@@ -10,6 +12,7 @@ import {
 } from 'lucide-react';
 import {
   AIChatMessage,
+  AIImageAttachment,
   ElementAnimationType,
   GeminiModelId,
   Slide,
@@ -19,8 +22,19 @@ import {
   SlideTransitionType,
 } from '../types/presentation';
 import { SLIDE_THEMES } from '../data/themes';
+import {
+  extractClipboardImageFiles,
+  MAX_ATTACHED_IMAGES,
+  processImageFile,
+  processImageFiles,
+} from '../utils/imageAttachment';
 import { LAYOUT_OPTIONS } from '../utils/slideLayouts';
-import { getEffectiveGeminiApiKey } from '../services/nopeAi';
+import {
+  AIRetryStatus,
+  getEffectiveGeminiApiKey,
+  subscribeAIRetryStatus,
+} from '../services/nopeAi';
+import { ImageAttachmentBar } from './ImageAttachmentBar';
 import { TempApiKeyBox } from './TempApiKeyBox';
 
 interface RightPanelProps {
@@ -39,7 +53,8 @@ interface RightPanelProps {
   aiModel: GeminiModelId;
   onChangeAiModel: (model: GeminiModelId) => void;
   chatMessages: AIChatMessage[];
-  onSendChatMessage: (text: string) => void;
+  onSendChatMessage: (text: string, images?: AIImageAttachment[]) => void;
+  onUpdateImageWithAI?: (elementId: string) => void;
   aiBusy: boolean;
   onClose?: () => void;
 }
@@ -93,13 +108,21 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   onChangeAiModel,
   chatMessages,
   onSendChatMessage,
+  onUpdateImageWithAI,
   aiBusy,
   onClose,
 }) => {
   const [tab, setTab] = useState<'ai' | 'design'>('ai');
   const [input, setInput] = useState('');
+  const [attachedImages, setAttachedImages] = useState<AIImageAttachment[]>([]);
   const [, setKeyVersion] = useState(0);
+  const [retryStatus, setRetryStatus] = useState<AIRetryStatus | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const designImageInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    return subscribeAIRetryStatus(setRetryStatus);
+  }, []);
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -107,11 +130,33 @@ export const RightPanel: React.FC<RightPanelProps> = ({
     }
   }, [chatMessages, aiBusy]);
 
+  const handleChatPaste = async (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const pastedFiles = extractClipboardImageFiles(e);
+    if (pastedFiles.length === 0) return;
+    e.preventDefault();
+    const added = await processImageFiles(pastedFiles, attachedImages.length);
+    if (added.length > 0) {
+      setAttachedImages((prev) => [...prev, ...added].slice(0, MAX_ATTACHED_IMAGES));
+    }
+  };
+
+  const handleDesignImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !selectedElement || selectedElement.type !== 'image') return;
+    const processed = await processImageFile(file);
+    if (processed) {
+      onUpdateElement(selectedElement.id, { imageUrl: processed.dataUrl });
+      onCommitElementHistory();
+    }
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!input.trim() || aiBusy) return;
-    onSendChatMessage(input.trim());
+    if ((!input.trim() && attachedImages.length === 0) || aiBusy) return;
+    onSendChatMessage(input.trim(), attachedImages);
     setInput('');
+    setAttachedImages([]);
   };
 
   return (
@@ -229,6 +274,18 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                         : 'bg-slate-100 text-slate-800'
                     }`}
                   >
+                    {msg.images && msg.images.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 mb-2">
+                        {msg.images.map((img, idx) => (
+                          <img
+                            key={`${msg.id}_img_${idx}`}
+                            src={img.dataUrl}
+                            alt={img.name}
+                            className="w-16 h-16 object-cover rounded-lg border border-white/20"
+                          />
+                        ))}
+                      </div>
+                    )}
                     <p className="whitespace-pre-wrap">{msg.text}</p>
                     {msg.appliedAction && (
                       <div className="mt-1.5 pt-1.5 border-t border-slate-200/70 text-[11px] font-medium text-blue-700">
@@ -240,9 +297,19 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               ))}
 
               {aiBusy && (
-                <div className="flex items-center gap-2 text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5">
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-700" />
-                  <span>NOPE AI đang xử lý yêu cầu...</span>
+                <div
+                  className={`flex items-center gap-2 text-xs rounded-xl px-3 py-2.5 border transition-colors ${
+                    retryStatus
+                      ? 'text-amber-800 bg-amber-50 border-amber-200'
+                      : 'text-slate-500 bg-slate-50 border-slate-200'
+                  }`}
+                >
+                  <Loader2
+                    className={`w-3.5 h-3.5 animate-spin shrink-0 ${
+                      retryStatus ? 'text-amber-700' : 'text-blue-700'
+                    }`}
+                  />
+                  <span>{retryStatus ? retryStatus.message : 'NOPE AI đang xử lý yêu cầu...'}</span>
                 </div>
               )}
             </div>
@@ -290,23 +357,32 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                   </button>
                 ))}
               </div>
+              <ImageAttachmentBar
+                images={attachedImages}
+                onChange={setAttachedImages}
+                disabled={aiBusy}
+                compact
+                buttonLabel="Đính kèm ảnh"
+              />
+
               <div className="relative">
                 <textarea
                   rows={2}
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
+                  onPaste={handleChatPaste}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' && !e.shiftKey) {
                       e.preventDefault();
                       handleSubmit(e);
                     }
                   }}
-                  placeholder="Nhờ NOPE AI tô màu nền, sửa chữ, thêm KPI hoặc thêm slide..."
+                  placeholder="Nhờ NOPE AI sửa slide, đổi nền hoặc dán ảnh (Ctrl+V) để chèn/thiết kế slide..."
                   className="w-full pr-10 pl-3 py-2 text-xs text-slate-800 bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-blue-600 focus:bg-white resize-none"
                 />
                 <button
                   type="submit"
-                  disabled={!input.trim() || aiBusy}
+                  disabled={(!input.trim() && attachedImages.length === 0) || aiBusy}
                   aria-label="Gửi lệnh cho NOPE AI"
                   className="absolute right-2 bottom-2 p-1.5 rounded-lg bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-35 transition-colors"
                 >
@@ -573,20 +649,79 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                   )}
 
                   {selectedElement.type === 'image' && (
-                    <div>
-                      <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                        Đường dẫn hình ảnh
-                      </label>
+                    <div className="space-y-2.5">
                       <input
-                        type="text"
-                        value={selectedElement.imageUrl || ''}
-                        onChange={(e) =>
-                          onUpdateElement(selectedElement.id, { imageUrl: e.target.value })
-                        }
-                        onBlur={onCommitElementHistory}
-                        className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-md outline-none focus:border-blue-600"
-                        placeholder="/src/assets/images/..."
+                        ref={designImageInputRef}
+                        type="file"
+                        accept="image/*"
+                        onChange={handleDesignImageUpload}
+                        className="hidden"
                       />
+                      <button
+                        type="button"
+                        onClick={() => designImageInputRef.current?.click()}
+                        className="w-full py-1.5 px-2.5 inline-flex items-center justify-center gap-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md transition-colors"
+                      >
+                        <ImagePlus className="w-3.5 h-3.5" />
+                        <span>Chọn ảnh từ thiết bị</span>
+                      </button>
+
+                      <div>
+                        <label className="flex items-center gap-1 text-[11px] font-medium text-slate-600 mb-1">
+                          <Link2 className="w-3 h-3" />
+                          <span>Đường dẫn / URL ảnh</span>
+                        </label>
+                        <input
+                          type="text"
+                          value={
+                            selectedElement.imageUrl?.startsWith('data:')
+                              ? ''
+                              : selectedElement.imageUrl || ''
+                          }
+                          onChange={(e) =>
+                            onUpdateElement(selectedElement.id, { imageUrl: e.target.value })
+                          }
+                          onBlur={onCommitElementHistory}
+                          className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-md outline-none focus:border-blue-600"
+                          placeholder={
+                            selectedElement.imageUrl?.startsWith('data:')
+                              ? 'Đang dùng ảnh tải lên (nhập URL mới để thay)'
+                              : 'https://...'
+                          }
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                          Chú thích / mô tả ảnh
+                        </label>
+                        <input
+                          type="text"
+                          value={selectedElement.content || ''}
+                          onChange={(e) =>
+                            onUpdateElement(selectedElement.id, { content: e.target.value })
+                          }
+                          onBlur={onCommitElementHistory}
+                          className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-md outline-none focus:border-blue-600"
+                          placeholder="Mô tả nội dung ảnh..."
+                        />
+                      </div>
+
+                      {onUpdateImageWithAI && (
+                        <button
+                          type="button"
+                          disabled={aiBusy}
+                          onClick={() => onUpdateImageWithAI(selectedElement.id)}
+                          className="w-full py-1.5 px-2.5 inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200/80 rounded-md transition-colors disabled:opacity-50"
+                        >
+                          <Sparkles className="w-3.5 h-3.5" />
+                          <span>
+                            {aiBusy
+                              ? 'NOPE AI đang phân tích ảnh...'
+                              : 'NOPE AI viết chú thích & nội dung'}
+                          </span>
+                        </button>
+                      )}
                     </div>
                   )}
 

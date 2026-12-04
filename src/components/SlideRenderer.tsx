@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Image as ImageIcon } from 'lucide-react';
 import { motion, MotionConfig } from 'motion/react';
 import { ElementAnimationType, Slide, SlideElement, SlideTheme } from '../types/presentation';
@@ -78,6 +78,10 @@ function getMotionProps(
 
 function SlideImage({ el, theme }: { el: SlideElement; theme: SlideTheme }) {
   const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [el.imageUrl]);
 
   if (!el.imageUrl || failed) {
     return (
@@ -547,7 +551,7 @@ export const SlideRenderer: React.FC<SlideRendererProps> = ({
                     <div
                       className="w-full h-full"
                       style={{
-                        backgroundColor: el.bgColor || theme.surface,
+                        background: el.bgColor || theme.surface,
                         border: el.borderColor ? `1px solid ${el.borderColor}` : 'none',
                         borderRadius: el.borderRadius ?? 8,
                       }}

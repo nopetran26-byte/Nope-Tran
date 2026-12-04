@@ -5,6 +5,7 @@ import { cloneDeckFromTemplate, DeckTemplate } from './data/templateDecks';
 import { getThemeById } from './data/themes';
 import {
   AIChatMessage,
+  AIImageAttachment,
   Deck,
   GeminiModelId,
   Slide,
@@ -21,6 +22,7 @@ import {
 } from './utils/slideLayouts';
 import { exportDeckToPptx } from './utils/pptxExport';
 import {
+  AIRetryStatus,
   applyAnimationPresetToSlide,
   CopilotAction,
   copilotWithAI,
@@ -29,7 +31,9 @@ import {
   getEffectiveGeminiApiKey,
   isApiKeyErrorMessage,
   streamDeckWithAI,
+  subscribeAIRetryStatus,
   transformSlideWithAI,
+  updateImageContentWithAI,
 } from './services/nopeAi';
 import { TopBar } from './components/TopBar';
 import { SlideRail } from './components/SlideRail';
@@ -104,44 +108,61 @@ function applyThemeToSlides(
   oldTheme: SlideTheme,
   newTheme: SlideTheme
 ): Slide[] {
-  return slides.map((slide) => ({
-    ...slide,
-    backgroundColor: undefined,
-    elements: slide.elements.map((el) => {
-      if (el.type === 'shape') {
-        return {
-          ...el,
-          bgColor: el.bgColor === oldTheme.border ? newTheme.border : newTheme.accent,
-        };
-      }
-      if (el.type === 'card') {
-        const isHighlighted = el.borderColor === oldTheme.accent;
-        return {
-          ...el,
-          color: el.color === oldTheme.accent ? newTheme.accent : newTheme.textPrimary,
-          bgColor: newTheme.surface,
-          borderColor: isHighlighted ? newTheme.accent : newTheme.border,
-        };
-      }
-      if (el.type === 'metric' || el.type === 'chart') {
-        return {
-          ...el,
-          color: newTheme.accent,
-          bgColor: newTheme.surface,
-          borderColor: newTheme.border,
-        };
-      }
+  return slides.map((slide) => {
+    const isHeroPhotoSlide = slide.layout === 'hero-image';
+    return {
+      ...slide,
+      backgroundColor: undefined,
+      elements: slide.elements.map((el) => {
+        if (el.type === 'shape') {
+          const rawBg = el.bgColor || '';
+          if (rawBg.includes('gradient(') || rawBg.includes('rgba(')) {
+            return el;
+          }
+          if (isHeroPhotoSlide) {
+            return { ...el, bgColor: newTheme.accent };
+          }
+          return {
+            ...el,
+            bgColor: el.bgColor === oldTheme.border ? newTheme.border : newTheme.accent,
+          };
+        }
+        if (el.type === 'card') {
+          const isHighlighted = el.borderColor === oldTheme.accent;
+          return {
+            ...el,
+            color: el.color === oldTheme.accent ? newTheme.accent : newTheme.textPrimary,
+            bgColor: newTheme.surface,
+            borderColor: isHighlighted ? newTheme.accent : newTheme.border,
+          };
+        }
+        if (el.type === 'metric' || el.type === 'chart') {
+          return {
+            ...el,
+            color: newTheme.accent,
+            bgColor: newTheme.surface,
+            borderColor: newTheme.border,
+          };
+        }
 
-      let nextColor = newTheme.textPrimary;
-      if (el.color === oldTheme.accent) nextColor = newTheme.accent;
-      else if (el.color === oldTheme.textSecondary) nextColor = newTheme.textSecondary;
+        if (
+          isHeroPhotoSlide &&
+          (el.color === '#FFFFFF' || el.color === '#E2E8F0' || el.color === '#93C5FD')
+        ) {
+          return el;
+        }
 
-      return {
-        ...el,
-        color: nextColor,
-      };
-    }),
-  }));
+        let nextColor = newTheme.textPrimary;
+        if (el.color === oldTheme.accent) nextColor = newTheme.accent;
+        else if (el.color === oldTheme.textSecondary) nextColor = newTheme.textSecondary;
+
+        return {
+          ...el,
+          color: nextColor,
+        };
+      }),
+    };
+  });
 }
 
 export default function App() {
@@ -196,7 +217,12 @@ export default function App() {
     generatedCount: number;
     totalCount: number;
   } | null>(null);
+  const [retryStatus, setRetryStatus] = useState<AIRetryStatus | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
+
+  useEffect(() => {
+    return subscribeAIRetryStatus(setRetryStatus);
+  }, []);
 
   const [history, setHistory] = useState<{ past: Deck[]; future: Deck[] }>({
     past: [],
@@ -534,6 +560,7 @@ export default function App() {
         motionStyle: req.motionStyle,
         model: req.model,
         outline: req.outline,
+        images: req.images,
         theme: chosenTheme,
         onTitle: (deckTitle) => {
           setDecks((prev) =>
@@ -593,6 +620,7 @@ export default function App() {
     idea: string;
     position: InsertSlidePosition;
     model: GeminiModelId;
+    images?: AIImageAttachment[];
   }) => {
     setAiModel(req.model);
     setAddSlideAIBusy(true);
@@ -627,6 +655,7 @@ export default function App() {
         insertContext,
         theme,
         model: req.model,
+        images: req.images,
       });
 
       replaceActiveDeck((deck) => {
@@ -740,11 +769,94 @@ export default function App() {
     }
   };
 
-  const handleSendChatMessage = async (text: string) => {
+  const handleUpdateImageWithAI = async (elementId: string) => {
+    const targetSlide = activeSlide;
+    const imageEl = targetSlide?.elements.find(
+      (e) => e.id === elementId && e.type === 'image'
+    );
+    if (!targetSlide || !imageEl || aiBusy) return;
+
+    setAiBusy(true);
+    setErrorBanner(null);
+
+    try {
+      const result = await updateImageContentWithAI({
+        slide: targetSlide,
+        imageElement: imageEl,
+        theme,
+        model: aiModel,
+      });
+
+      const updateMap = new Map(
+        (result.elementUpdates || []).map((u) => [u.elementId, u])
+      );
+
+      replaceActiveDeck(
+        (deck) => ({
+          ...deck,
+          slides: deck.slides.map((s) => {
+            if (s.id !== targetSlide.id) return s;
+            return {
+              ...s,
+              speakerNotes: result.speakerNotes || s.speakerNotes,
+              elements: s.elements.map((el) => {
+                if (el.id === elementId) {
+                  return { ...el, content: result.caption };
+                }
+                const patch = updateMap.get(el.id);
+                if (!patch) return el;
+                return {
+                  ...el,
+                  content: patch.content !== undefined ? patch.content : el.content,
+                  subcontent:
+                    patch.subcontent !== undefined ? patch.subcontent : el.subcontent,
+                  items:
+                    Array.isArray(patch.items) && patch.items.length > 0
+                      ? patch.items
+                      : el.items,
+                };
+              }),
+            };
+          }),
+        }),
+        true
+      );
+
+      setChatMessages((prev) => [
+        ...prev,
+        {
+          id: createId('msg'),
+          role: 'assistant',
+          text: `${result.reply}\nChú thích ảnh: "${result.caption}"`,
+          appliedAction: 'Cập nhật chú thích & nội dung đi kèm ảnh',
+          timestamp: new Date().toISOString(),
+        },
+      ]);
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Lỗi phân tích ảnh bằng NOPE AI.');
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
+  const handleSendChatMessage = async (
+    text: string,
+    images?: AIImageAttachment[]
+  ) => {
+    const displayText =
+      text.trim() ||
+      (images && images.length > 0
+        ? `Đính kèm ${images.length} hình ảnh để xử lý trên slide.`
+        : '');
+
     const userMsg: AIChatMessage = {
       id: createId('msg'),
       role: 'user',
-      text,
+      text: displayText,
+      images:
+        images && images.length > 0
+          ? images.map((img) => ({ name: img.name, dataUrl: img.dataUrl }))
+          : undefined,
       timestamp: new Date().toISOString(),
     };
     setChatMessages((prev) => [...prev, userMsg]);
@@ -760,6 +872,7 @@ export default function App() {
         allSlideTitles: activeDeck.slides.map((s) => s.title),
         theme,
         model: aiModel,
+        images,
       });
 
       let nextDeck: Deck = activeDeck;
@@ -864,6 +977,66 @@ export default function App() {
           }));
           shouldSwitchToCanvas = true;
           appliedLabels.push('Chỉnh sửa nội dung trên slide');
+        } else if (act.type === 'UPDATE_IMAGE') {
+          const currentFocusSlide = nextDeck.slides.find((s) => s.id === focusSlideId);
+          if (currentFocusSlide) {
+            const fallbackImage = currentFocusSlide.elements.find((e) => e.type === 'image');
+            const targetId =
+              (act.targetElementId &&
+              currentFocusSlide.elements.some((e) => e.id === act.targetElementId)
+                ? act.targetElementId
+                : undefined) ||
+              (selectedElementId &&
+              currentFocusSlide.elements.some(
+                (e) => e.id === selectedElementId && e.type === 'image'
+              )
+                ? selectedElementId
+                : undefined) ||
+              fallbackImage?.id;
+
+            const attachedUrl =
+              typeof act.attachedImageIndex === 'number' &&
+              images?.[act.attachedImageIndex]
+                ? images[act.attachedImageIndex].dataUrl
+                : act.imageUrl;
+
+            if (targetId) {
+              applyToFocusSlide((s) => ({
+                ...s,
+                elements: s.elements.map((el) =>
+                  el.id === targetId
+                    ? {
+                        ...el,
+                        imageUrl: attachedUrl || el.imageUrl,
+                        content: act.content !== undefined ? act.content : el.content,
+                      }
+                    : el
+                ),
+              }));
+              newSelectedElementId = targetId;
+              shouldSwitchToCanvas = true;
+              appliedLabels.push('Cập nhật hình ảnh & chú thích');
+            } else if (attachedUrl) {
+              const maxZ = Math.max(
+                ...currentFocusSlide.elements.map((e) => e.zIndex),
+                0
+              );
+              const base = createElement('image', workingTheme, maxZ + 1);
+              const insertedImg: SlideElement = {
+                ...base,
+                imageUrl: attachedUrl,
+                content: act.content ?? base.content,
+              };
+              applyToFocusSlide((s) => ({
+                ...s,
+                elements: [...s.elements, insertedImg],
+              }));
+              newSelectedElementId = insertedImg.id;
+              shouldSwitchToCanvas = true;
+              shouldTriggerAnim = true;
+              appliedLabels.push('Chèn ảnh đính kèm lên slide');
+            }
+          }
         } else if (act.type === 'ADD_ELEMENT') {
           const currentFocusSlide = nextDeck.slides.find((s) => s.id === focusSlideId);
           if (currentFocusSlide) {
@@ -871,11 +1044,16 @@ export default function App() {
               ...currentFocusSlide.elements.map((e) => e.zIndex),
               0
             );
-            const base = createElement(
-              act.elementType || 'card',
-              workingTheme,
-              maxZ + 1
-            );
+            const elType = act.elementType || 'card';
+            const base = createElement(elType, workingTheme, maxZ + 1);
+            const resolvedImgUrl =
+              elType === 'image'
+                ? typeof act.attachedImageIndex === 'number' &&
+                  images?.[act.attachedImageIndex]
+                  ? images[act.attachedImageIndex].dataUrl
+                  : act.imageUrl || images?.[0]?.dataUrl || base.imageUrl
+                : base.imageUrl;
+
             const newEl: SlideElement = {
               ...base,
               x: Math.min(620, base.x + addedElementsCount * 36),
@@ -892,6 +1070,7 @@ export default function App() {
                 Array.isArray(act.chartData) && act.chartData.length >= 2
                   ? act.chartData
                   : base.chartData,
+              imageUrl: resolvedImgUrl,
               bgColor: act.bgColor ?? base.bgColor,
               color: act.color ?? base.color,
             };
@@ -903,7 +1082,9 @@ export default function App() {
             newSelectedElementId = newEl.id;
             shouldSwitchToCanvas = true;
             shouldTriggerAnim = true;
-            appliedLabels.push(`Thêm ${act.elementType || 'card'} lên slide`);
+            appliedLabels.push(
+              elType === 'image' ? 'Chèn hình ảnh lên slide' : `Thêm ${elType} lên slide`
+            );
           }
         } else if (act.type === 'APPLY_THEME' && act.themeId) {
           const nextTheme = getThemeById(act.themeId);
@@ -1117,16 +1298,34 @@ export default function App() {
       />
 
       {streamStatus?.active && (
-        <div className="bg-blue-50 border-b border-blue-200 px-4 py-2 flex items-center justify-between text-xs text-blue-800 shrink-0">
+        <div
+          className={`border-b px-4 py-2 flex items-center justify-between text-xs shrink-0 transition-colors ${
+            retryStatus
+              ? 'bg-amber-50 border-amber-200 text-amber-800'
+              : 'bg-blue-50 border-blue-200 text-blue-800'
+          }`}
+        >
           <div className="flex items-center gap-2 font-medium">
-            <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-700" />
+            <Loader2
+              className={`w-3.5 h-3.5 animate-spin ${
+                retryStatus ? 'text-amber-700' : 'text-blue-700'
+              }`}
+            />
             <span className="tabular-nums">
-              NOPE AI đang dựng slide trực tiếp: {streamStatus.generatedCount} / {streamStatus.totalCount} slide
+              {retryStatus
+                ? retryStatus.message
+                : `NOPE AI đang dựng slide trực tiếp: ${streamStatus.generatedCount} / ${streamStatus.totalCount} slide`}
             </span>
           </div>
-          <div className="w-40 h-1.5 bg-blue-200 rounded-full overflow-hidden">
+          <div
+            className={`w-40 h-1.5 rounded-full overflow-hidden ${
+              retryStatus ? 'bg-amber-200' : 'bg-blue-200'
+            }`}
+          >
             <div
-              className="h-full bg-blue-700 transition-all duration-300"
+              className={`h-full transition-all duration-300 ${
+                retryStatus ? 'bg-amber-600' : 'bg-blue-700'
+              }`}
               style={{
                 width: `${Math.min(
                   100,
@@ -1135,6 +1334,13 @@ export default function App() {
               }}
             />
           </div>
+        </div>
+      )}
+
+      {!streamStatus?.active && retryStatus && !aiModalOpen && !addSlideAIOpen && (
+        <div className="bg-amber-50 border-b border-amber-200 px-4 py-1.5 flex items-center gap-2 text-xs text-amber-800 shrink-0">
+          <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-700 shrink-0" />
+          <span>{retryStatus.message}</span>
         </div>
       )}
 
@@ -1214,6 +1420,7 @@ export default function App() {
               onGenerateSpeakerNotes={() =>
                 handleTransformSlide(activeSlide.id, 'speaker-notes')
               }
+              onUpdateImageWithAI={handleUpdateImageWithAI}
               aiBusy={aiBusy}
             />
           ) : (
@@ -1265,6 +1472,7 @@ export default function App() {
               onChangeAiModel={setAiModel}
               chatMessages={chatMessages}
               onSendChatMessage={handleSendChatMessage}
+              onUpdateImageWithAI={handleUpdateImageWithAI}
               aiBusy={aiBusy}
               onClose={() => setRightPanelOpen(false)}
             />

@@ -56,12 +56,17 @@ export async function exportDeckToPptx(deck: Deck, theme: SlideTheme): Promise<v
       const h = toInchY(el.h);
 
       if (el.type === 'shape') {
+        const bgVal = el.bgColor || '';
+        const isGradientOrRgba =
+          bgVal.includes('gradient(') || bgVal.includes('rgba(');
         slide.addShape(pptx.ShapeType.rect, {
           x,
           y,
           w,
           h,
-          fill: { color: stripHash(el.bgColor || theme.surface) || 'F1F5F9' },
+          fill: isGradientOrRgba
+            ? { color: '0F172A', transparency: 48 }
+            : { color: stripHash(bgVal || theme.surface) || 'F1F5F9' },
           line: el.borderColor
             ? { color: stripHash(el.borderColor), width: 1 }
             : { type: 'none' },

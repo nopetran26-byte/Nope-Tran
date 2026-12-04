@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -10,14 +10,27 @@ import {
   X,
 } from 'lucide-react';
 import { SLIDE_THEMES } from '../data/themes';
-import { AIOutlineItem, GeminiModelId, SlideLayoutType } from '../types/presentation';
+import {
+  AIImageAttachment,
+  AIOutlineItem,
+  GeminiModelId,
+  SlideLayoutType,
+} from '../types/presentation';
+import {
+  extractClipboardImageFiles,
+  MAX_ATTACHED_IMAGES,
+  processImageFiles,
+} from '../utils/imageAttachment';
 import { createId, LAYOUT_OPTIONS } from '../utils/slideLayouts';
 import {
+  AIRetryStatus,
   DEFAULT_GEMINI_MODEL,
   generateOutlineWithAI,
   getEffectiveGeminiApiKey,
   isApiKeyErrorMessage,
+  subscribeAIRetryStatus,
 } from '../services/nopeAi';
+import { ImageAttachmentBar } from './ImageAttachmentBar';
 import { TempApiKeyBox } from './TempApiKeyBox';
 
 export interface StreamGenerateRequest {
@@ -30,6 +43,7 @@ export interface StreamGenerateRequest {
   model: GeminiModelId;
   outline?: AIOutlineItem[];
   suggestedTitle?: string;
+  images?: AIImageAttachment[];
 }
 
 interface AIGeneratorModalProps {
@@ -73,11 +87,29 @@ export const AIGeneratorModal: React.FC<AIGeneratorModalProps> = ({
   const [themeId, setThemeId] = useState(currentThemeId);
   const [deckTitle, setDeckTitle] = useState('');
   const [outline, setOutline] = useState<AIOutlineItem[]>([]);
+  const [attachedImages, setAttachedImages] = useState<AIImageAttachment[]>([]);
   const [loadingOutline, setLoadingOutline] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [retryStatus, setRetryStatus] = useState<AIRetryStatus | null>(null);
   const [, setKeyVersion] = useState(0);
 
+  useEffect(() => {
+    return subscribeAIRetryStatus(setRetryStatus);
+  }, []);
+
   if (!open) return null;
+
+  const hasPromptOrImage = Boolean(prompt.trim() || attachedImages.length > 0);
+
+  const handlePromptPaste = async (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const pastedFiles = extractClipboardImageFiles(e);
+    if (pastedFiles.length === 0) return;
+    e.preventDefault();
+    const added = await processImageFiles(pastedFiles, attachedImages.length);
+    if (added.length > 0) {
+      setAttachedImages((prev) => [...prev, ...added].slice(0, MAX_ATTACHED_IMAGES));
+    }
+  };
 
   const effectiveSlideCount =
     slideCountPreset === 'custom'
@@ -85,7 +117,7 @@ export const AIGeneratorModal: React.FC<AIGeneratorModalProps> = ({
       : Number(slideCountPreset);
 
   const handleFetchOutline = async () => {
-    if (!prompt.trim() || loadingOutline) return;
+    if (!hasPromptOrImage || loadingOutline) return;
     setLoadingOutline(true);
     setError(null);
     try {
@@ -95,11 +127,12 @@ export const AIGeneratorModal: React.FC<AIGeneratorModalProps> = ({
         tone,
         audience,
         model,
+        images: attachedImages,
       });
       if (!data.outline?.length) {
         throw new Error('NOPE AI chưa thể lập dàn ý lúc này.');
       }
-      setDeckTitle(data.deckTitle || prompt.trim().slice(0, 50));
+      setDeckTitle(data.deckTitle || prompt.trim().slice(0, 50) || 'Bài thuyết trình từ hình ảnh');
       setOutline(data.outline);
       setStep('outline');
     } catch (err) {
@@ -111,7 +144,7 @@ export const AIGeneratorModal: React.FC<AIGeneratorModalProps> = ({
 
   const handleDirectStream = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!prompt.trim() || loadingOutline) return;
+    if (!hasPromptOrImage || loadingOutline) return;
     onStartStreamGenerate({
       prompt: prompt.trim(),
       slideCount: effectiveSlideCount,
@@ -120,7 +153,9 @@ export const AIGeneratorModal: React.FC<AIGeneratorModalProps> = ({
       motionStyle,
       themeId,
       model,
+      images: attachedImages,
     });
+    setAttachedImages([]);
     setStep('prompt');
     onClose();
   };
@@ -137,7 +172,9 @@ export const AIGeneratorModal: React.FC<AIGeneratorModalProps> = ({
       model,
       outline,
       suggestedTitle: deckTitle,
+      images: attachedImages,
     });
+    setAttachedImages([]);
     setStep('prompt');
     onClose();
   };
@@ -177,9 +214,17 @@ export const AIGeneratorModal: React.FC<AIGeneratorModalProps> = ({
                 rows={4}
                 value={prompt}
                 onChange={(e) => setPrompt(e.target.value)}
-                placeholder="Ví dụ: Thiết kế bài thuyết trình gọi vốn cho nền tảng nông nghiệp thông minh tại Đồng bằng sông Cửu Long, tập trung vào bài toán chuỗi cung ứng và tăng trưởng doanh thu..."
+                onPaste={handlePromptPaste}
+                placeholder="Ví dụ: Thiết kế bài thuyết trình gọi vốn cho nền tảng nông nghiệp thông minh... Hoặc dán ảnh tài liệu / ảnh sản phẩm (Ctrl+V) để NOPE AI chuyển thành slide!"
                 className="w-full px-3.5 py-2.5 text-sm text-slate-900 bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-blue-600 focus:bg-white resize-none"
               />
+              <div className="mt-2.5">
+                <ImageAttachmentBar
+                  images={attachedImages}
+                  onChange={setAttachedImages}
+                  disabled={loadingOutline}
+                />
+              </div>
               <div className="mt-2 flex flex-wrap gap-1.5">
                 {EXAMPLE_PROMPTS.map((ex) => (
                   <button
@@ -399,6 +444,13 @@ export const AIGeneratorModal: React.FC<AIGeneratorModalProps> = ({
               </div>
             </div>
 
+            {loadingOutline && retryStatus && (
+              <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-800 flex items-center gap-2">
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-700 shrink-0" />
+                <span>{retryStatus.message}</span>
+              </div>
+            )}
+
             {error && (
               <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">
                 {error}
@@ -418,7 +470,7 @@ export const AIGeneratorModal: React.FC<AIGeneratorModalProps> = ({
               <button
                 type="button"
                 onClick={handleFetchOutline}
-                disabled={!prompt.trim() || loadingOutline}
+                disabled={!hasPromptOrImage || loadingOutline}
                 className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors disabled:opacity-50"
               >
                 {loadingOutline ? (
@@ -445,7 +497,7 @@ export const AIGeneratorModal: React.FC<AIGeneratorModalProps> = ({
                 </button>
                 <button
                   type="submit"
-                  disabled={!prompt.trim() || loadingOutline}
+                  disabled={!hasPromptOrImage || loadingOutline}
                   className="inline-flex items-center gap-2 px-5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors disabled:opacity-50"
                 >
                   <Sparkles className="w-3.5 h-3.5" />

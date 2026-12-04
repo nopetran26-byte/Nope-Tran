@@ -1,7 +1,18 @@
 import React, { useEffect, useState } from 'react';
 import { Loader2, Sparkles, X } from 'lucide-react';
-import { GeminiModelId, SlideTheme } from '../types/presentation';
-import { getEffectiveGeminiApiKey, isApiKeyErrorMessage } from '../services/nopeAi';
+import { AIImageAttachment, GeminiModelId, SlideTheme } from '../types/presentation';
+import {
+  extractClipboardImageFiles,
+  MAX_ATTACHED_IMAGES,
+  processImageFiles,
+} from '../utils/imageAttachment';
+import {
+  AIRetryStatus,
+  getEffectiveGeminiApiKey,
+  isApiKeyErrorMessage,
+  subscribeAIRetryStatus,
+} from '../services/nopeAi';
+import { ImageAttachmentBar } from './ImageAttachmentBar';
 import { TempApiKeyBox } from './TempApiKeyBox';
 
 export type InsertSlidePosition =
@@ -25,6 +36,7 @@ interface AddSlideAIModalProps {
     idea: string;
     position: InsertSlidePosition;
     model: GeminiModelId;
+    images?: AIImageAttachment[];
   }) => void;
 }
 
@@ -42,21 +54,39 @@ export const AddSlideAIModal: React.FC<AddSlideAIModalProps> = ({
   onSubmit,
 }) => {
   const [idea, setIdea] = useState('');
+  const [attachedImages, setAttachedImages] = useState<AIImageAttachment[]>([]);
   const [position, setPosition] = useState<InsertSlidePosition>('smart');
+  const [retryStatus, setRetryStatus] = useState<AIRetryStatus | null>(null);
   const [, setKeyVersion] = useState(0);
+
+  useEffect(() => {
+    return subscribeAIRetryStatus(setRetryStatus);
+  }, []);
 
   useEffect(() => {
     if (open) {
       setPosition(hasConclusionSlide ? 'before_conclusion' : 'after_current');
+    } else {
+      setAttachedImages([]);
     }
   }, [open, hasConclusionSlide]);
 
   if (!open) return null;
 
+  const handlePaste = async (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const pastedFiles = extractClipboardImageFiles(e);
+    if (pastedFiles.length === 0) return;
+    e.preventDefault();
+    const added = await processImageFiles(pastedFiles, attachedImages.length);
+    if (added.length > 0) {
+      setAttachedImages((prev) => [...prev, ...added].slice(0, MAX_ATTACHED_IMAGES));
+    }
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (busy) return;
-    onSubmit({ idea: idea.trim(), position, model });
+    onSubmit({ idea: idea.trim(), position, model, images: attachedImages });
   };
 
   return (
@@ -105,10 +135,19 @@ export const AddSlideAIModal: React.FC<AddSlideAIModalProps> = ({
               rows={3}
               value={idea}
               onChange={(e) => setIdea(e.target.value)}
+              onPaste={handlePaste}
               disabled={busy}
-              placeholder="Ví dụ: Bổ sung slide phân tích chi phí triển khai thực tế và tỷ suất hoàn vốn trong 12 tháng... (Hoặc để trống để NOPE AI tự đề xuất phần tiếp nối logic dựa trên các slide hiện có)"
+              placeholder="Ví dụ: Bổ sung slide phân tích chi phí... Hoặc dán/đính kèm ảnh (Ctrl+V) để NOPE AI chèn ảnh hoặc chuyển thành slide mới."
               className="w-full px-3 py-2.5 text-xs text-slate-900 bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-blue-600 focus:bg-white resize-none disabled:opacity-60"
             />
+            <div className="mt-2">
+              <ImageAttachmentBar
+                images={attachedImages}
+                onChange={setAttachedImages}
+                disabled={busy}
+                compact
+              />
+            </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -153,6 +192,13 @@ export const AddSlideAIModal: React.FC<AddSlideAIModalProps> = ({
             </div>
           </div>
 
+          {busy && retryStatus && (
+            <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-800 flex items-center gap-2">
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-700 shrink-0" />
+              <span>{retryStatus.message}</span>
+            </div>
+          )}
+
           {error && (
             <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">
               {error}
@@ -185,7 +231,11 @@ export const AddSlideAIModal: React.FC<AddSlideAIModalProps> = ({
               ) : (
                 <>
                   <Sparkles className="w-3.5 h-3.5" />
-                  <span>{idea.trim() ? 'Tạo & chèn slide' : 'AI tự đề xuất & chèn'}</span>
+                  <span>
+                    {idea.trim() || attachedImages.length > 0
+                      ? 'Tạo & chèn slide'
+                      : 'AI tự đề xuất & chèn'}
+                  </span>
                 </>
               )}
             </button>
